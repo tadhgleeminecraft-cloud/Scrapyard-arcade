@@ -11,11 +11,11 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-  Zap,
 } from "lucide-react";
 import { Game, STEP, type Status } from "@/game/engine";
 import { LevelMusic } from "@/game/music";
-import { drawScene } from "@/game/renderer";
+import { drawScene } from "@/game/renderer2d";
+import SquareHeadMark from "@/components/SquareHeadMark";
 import { loadMuted, saveMuted } from "@/lib/audioPrefs";
 import { LEVELS, type Level } from "@/lib/levels";
 import { hv, levelAccent } from "@/lib/palette";
@@ -412,7 +412,7 @@ const GameScreen = ({ level, practice }: Props) => {
             className="mx-auto mb-5 flex h-14 w-14 animate-float-slow items-center justify-center rounded-2xl border"
             style={{ borderColor: accent.line, background: accent.soft, boxShadow: accent.glow }}
           >
-            <Zap className="h-6 w-6" style={{ color: accent.bright }} />
+            <SquareHeadMark size={34} hue={level.hue} />
           </div>
           <h2 className="font-display text-3xl font-bold uppercase tracking-[0.14em] text-white text-glow sm:text-4xl">
             {level.name}

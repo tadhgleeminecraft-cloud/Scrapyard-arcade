@@ -9,7 +9,7 @@ const Play = () => {
   const practice = mode === "practice";
 
   useEffect(() => {
-    if (level) document.title = `${level.name} — Cube Runner 3D`;
+    if (level) document.title = `${level.name} — Cube Runner 2D`;
   }, [level]);
 
   if (!level) return <Navigate to="/" replace />;

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, Flame, Footprints, RotateCcw, Skull, Timer, Trophy, Zap } from "lucide-react";
 import SynthBackdrop from "@/components/SynthBackdrop";
-import CubeLogo from "@/components/CubeLogo";
+import SquareHeadMark from "@/components/SquareHeadMark";
 import { LEVELS } from "@/lib/levels";
 import { formatDuration, formatMs, hv, levelAccent } from "@/lib/palette";
 import { loadStats, resetStats, totalBest, type GameStats } from "@/lib/stats";
@@ -47,7 +47,7 @@ const Stats = () => {
             <span className="font-display text-[11px] uppercase tracking-[0.16em]">Levels</span>
           </Link>
           <div className="flex items-center gap-2.5">
-            <CubeLogo size={30} hue={268} />
+            <SquareHeadMark size={34} hue={268} />
             <span className="font-display text-[10px] uppercase tracking-[0.34em] text-white/35">Runner stats</span>
           </div>
         </header>

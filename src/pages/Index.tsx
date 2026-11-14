@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BarChart3, Flag, Gauge, Music2, Play, Sparkles, Trophy, Zap } from "lucide-react";
-import CubeLogo from "@/components/CubeLogo";
+import SquareHeadMark from "@/components/SquareHeadMark";
 import SynthBackdrop from "@/components/SynthBackdrop";
 import { MadeWithDyad } from "@/components/made-with-dyad";
 import { LEVELS } from "@/lib/levels";
@@ -22,10 +22,10 @@ const Index = () => {
         {/* header */}
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <CubeLogo size={40} hue={188} />
+            <SquareHeadMark size={44} hue={188} />
             <div>
               <p className="font-display text-sm font-bold uppercase tracking-[0.26em] text-white">Cube Runner</p>
-              <p className="font-display text-[10px] uppercase tracking-[0.4em] text-white/35">3D · neon grid</p>
+              <p className="font-display text-[10px] uppercase tracking-[0.4em] text-white/35">2D · neon grid</p>
             </div>
           </div>
           <Link
@@ -59,15 +59,15 @@ const Index = () => {
                   boxShadow: `0 0 34px ${hv(322, 100, 60, 0.32)}`,
                 }}
               >
-                3D
+                2D
               </span>
             </span>
           </h1>
 
           <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-white/60 sm:text-base">
-            A synthwave gauntlet of glowing spikes and floating gates. Jump over everything, nothing else — five
-            levels, rising speed, a brand-new synth track for every level, instant retry. The grid does not
-            negotiate.
+            A side-scrolling synthwave gauntlet. You are a square head on two small legs — jump over every spike,
+            dodge the floating gates — five levels, rising speed, a brand-new synth track for every level, instant
+            retry. The grid does not negotiate.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-2.5">
@@ -267,7 +267,7 @@ const MiniStat = ({ label, value, icon }: { label: string; value: string; icon: 
   </div>
 );
 
-/** Tiny SVG of a neon cube arcing over a spike. */
+/** Tiny SVG of the square head arcing over a spike, side view. */
 const JumpDiagram = () => (
   <svg viewBox="0 0 260 96" className="w-full" aria-hidden="true">
     <defs>
@@ -276,21 +276,32 @@ const JumpDiagram = () => (
         <stop offset="50%" stopColor="hsl(186 100% 57% / 0.55)" />
         <stop offset="100%" stopColor="hsl(186 100% 57% / 0)" />
       </linearGradient>
+      <linearGradient id="jump-head" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="hsl(188 100% 78%)" />
+        <stop offset="100%" stopColor="hsl(198 96% 46%)" />
+      </linearGradient>
     </defs>
     <line x1="6" y1="78" x2="254" y2="78" stroke="url(#jump-floor)" strokeWidth="2" />
     <path
-      d="M46 74 Q 130 -6 214 74"
+      d="M42 74 Q 130 -8 218 74"
       fill="none"
-      stroke="hsl(322 100% 66% / 0.55)"
+      stroke="hsl(322 100% 66% / 0.5)"
       strokeWidth="2"
       strokeDasharray="5 7"
       strokeLinecap="round"
     />
-    <path d="M128 74 L146 40 L164 74 Z" fill="hsl(322 100% 66% / 0.85)" />
-    <g transform="translate(30 44) rotate(-12)">
-      <path d="M24 0 L48 12 L24 24 L0 12 Z" fill="hsl(186 100% 74%)" />
-      <path d="M0 12 L24 24 L24 48 L0 36 Z" fill="hsl(186 100% 40%)" />
-      <path d="M48 12 L24 24 L24 48 L48 36 Z" fill="hsl(246 100% 62%)" />
+    <path d="M128 76 L146 40 L164 76 Z" fill="hsl(322 100% 66% / 0.85)" />
+    <path d="M146 48 L146 72" stroke="hsl(322 100% 96% / 0.45)" strokeWidth="1.6" />
+    {/* runner: square head + legs, mid-jump */}
+    <g transform="translate(30 26) rotate(-10)">
+      <rect x="0" y="4" width="26" height="26" rx="7" fill="url(#jump-head)" stroke="hsl(190 100% 94%)" strokeWidth="1.4" />
+      <rect x="6" y="13" width="4.5" height="7" rx="2" fill="rgba(250,253,255,0.95)" />
+      <rect x="16" y="13" width="4.5" height="7" rx="2" fill="rgba(250,253,255,0.95)" />
+      <rect x="7.4" y="14.2" width="2.2" height="4.2" rx="1" fill="rgba(9,6,24,0.9)" />
+      <rect x="17.4" y="14.2" width="2.2" height="4.2" rx="1" fill="rgba(9,6,24,0.9)" />
+      <rect x="10" y="24" width="3" height="3.4" rx="1.2" fill="rgba(9,6,24,0.55)" />
+      <rect x="4" y="30" width="5" height="13" rx="2.4" fill="hsl(188 90% 56%)" />
+      <rect x="17" y="30" width="5" height="13" rx="2.4" fill="hsl(198 90% 46%)" />
     </g>
     <circle cx="130" cy="20" r="3" fill="hsl(186 100% 80%)" />
   </svg>
