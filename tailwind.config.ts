@@ -68,6 +68,27 @@ export default {
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
       },
+      /* extra stops so color opacity modifiers such as bg-white/8 resolve */
+      opacity: {
+        2: "0.02",
+        3: "0.03",
+        4: "0.04",
+        6: "0.06",
+        8: "0.08",
+        12: "0.12",
+        14: "0.14",
+        16: "0.16",
+        18: "0.18",
+        22: "0.22",
+        24: "0.24",
+        28: "0.28",
+        35: "0.35",
+        45: "0.45",
+        55: "0.55",
+        65: "0.65",
+        72: "0.72",
+        85: "0.85",
+      },
       keyframes: {
         "accordion-down": {
           from: {
