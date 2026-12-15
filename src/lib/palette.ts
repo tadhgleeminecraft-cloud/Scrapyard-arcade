@@ -1,24 +1,41 @@
-/** Neon palette helpers shared by the UI layer. */
-export const hv = (hue: number, s: number, l: number, a = 1) => `hsl(${hue} ${s}% ${l}% / ${a})`;
+/** Shared UI palette constants and tiny formatting helpers. */
+export const INK = "#1a1324";
+export const PAPER = "#fff5df";
+export const TEAL = "#1a91a3";
+export const CORAL = "#f25f3f";
+export const AMBER = "#f7a928";
 
-export const levelAccent = (hue: number) => ({
-  solid: hv(hue, 100, 62),
-  bright: hv(hue, 100, 74),
-  soft: hv(hue, 100, 62, 0.14),
-  line: hv(hue, 100, 62, 0.4),
-  glow: `0 0 32px ${hv(hue, 100, 60, 0.4)}`,
-});
+/** Convert a #rrggbb hex string to an rgba() string with the given alpha. */
+export function hexA(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const num = parseInt(full, 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
-export const formatMs = (ms: number | null) => {
-  if (ms === null || ms === undefined) return "—";
-  const total = Math.max(0, Math.round(ms / 100) / 10);
-  return `${total.toFixed(1)}s`;
-};
-
-export const formatDuration = (ms: number) => {
+export function formatDuration(ms: number): string {
   if (!ms) return "0m";
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 60) return `${Math.max(minutes, 1)}m`;
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 1) return `${seconds}s`;
+  if (minutes < 60) return `${minutes}m ${seconds.toString().padStart(2, "0")}s`;
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
-};
+  return `${hours}h ${(minutes % 60).toString().padStart(2, "0")}m`;
+}
+
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}

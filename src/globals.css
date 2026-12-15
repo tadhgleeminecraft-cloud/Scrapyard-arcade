@@ -3,35 +3,34 @@
 @tailwind utilities;
 
 @layer base {
-  :root,
-  .dark {
-    --background: 250 62% 5%;
-    --foreground: 190 60% 97%;
+  :root {
+    --background: 42 55% 94%;
+    --foreground: 258 30% 12%;
 
-    --card: 249 45% 9%;
-    --card-foreground: 190 60% 97%;
+    --card: 40 62% 97%;
+    --card-foreground: 258 30% 12%;
 
-    --popover: 249 45% 9%;
-    --popover-foreground: 190 60% 97%;
+    --popover: 40 62% 97%;
+    --popover-foreground: 258 30% 12%;
 
-    --primary: 186 100% 57%;
-    --primary-foreground: 250 70% 7%;
+    --primary: 185 78% 36%;
+    --primary-foreground: 42 60% 97%;
 
-    --secondary: 292 62% 22%;
-    --secondary-foreground: 190 60% 97%;
+    --secondary: 42 62% 87%;
+    --secondary-foreground: 258 30% 12%;
 
-    --muted: 248 30% 15%;
-    --muted-foreground: 226 22% 70%;
+    --muted: 42 36% 88%;
+    --muted-foreground: 258 12% 38%;
 
-    --accent: 320 100% 66%;
-    --accent-foreground: 250 70% 7%;
+    --accent: 14 88% 57%;
+    --accent-foreground: 42 60% 97%;
 
-    --destructive: 356 90% 60%;
+    --destructive: 356 76% 49%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 248 42% 20%;
-    --input: 248 42% 20%;
-    --ring: 186 100% 57%;
+    --border: 258 25% 20%;
+    --input: 42 32% 80%;
+    --ring: 185 78% 36%;
 
     --radius: 1rem;
   }
@@ -52,37 +51,43 @@
   }
 
   ::selection {
-    background: hsl(var(--primary) / 0.35);
+    background: hsl(185 78% 36% / 0.28);
     color: hsl(var(--foreground));
   }
 }
 
 @layer utilities {
+  .font-bang {
+    font-family: "Bowlby One", "Arial Black", Impact, sans-serif;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+
   .font-display {
     font-family: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
     letter-spacing: 0.02em;
   }
 
-  .text-glow {
-    text-shadow:
-      0 0 12px hsl(var(--primary) / 0.55),
-      0 0 42px hsl(var(--primary) / 0.28);
+  .halftone {
+    background-image: radial-gradient(hsl(258 30% 12% / 0.16) 1.2px, transparent 1.4px);
+    background-size: 12px 12px;
   }
 
-  .scanlines::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: repeating-linear-gradient(
-      to bottom,
-      rgba(255, 255, 255, 0.05) 0px,
-      rgba(255, 255, 255, 0.05) 1px,
-      transparent 1px,
-      transparent 3px
-    );
-    opacity: 0.35;
-    mix-blend-mode: overlay;
+  .halftone-light {
+    background-image: radial-gradient(hsl(42 60% 97% / 0.22) 1.2px, transparent 1.4px);
+    background-size: 11px 11px;
+  }
+
+  .ink-border {
+    border: 3px solid #1a1324;
+  }
+
+  .ink-shadow {
+    box-shadow: 5px 5px 0 #1a1324;
+  }
+
+  .ink-shadow-sm {
+    box-shadow: 3px 3px 0 #1a1324;
   }
 
   .no-touch-callout {
@@ -104,7 +109,7 @@
 }
 
 .animate-glide-in {
-  animation: glide-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: glide-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes float-slow {
@@ -118,5 +123,79 @@
 }
 
 .animate-float-slow {
-  animation: float-slow 6s ease-in-out infinite;
+  animation: float-slow 5.5s ease-in-out infinite;
+}
+
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 28s linear infinite;
+}
+
+@keyframes banner-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.9) rotate(-2deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04) rotate(-1deg);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(-1deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98) rotate(-1deg);
+  }
+}
+
+.animate-banner {
+  animation: banner-pop 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+.animate-stamp {
+  animation: stamp-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes wiggle {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
 }
