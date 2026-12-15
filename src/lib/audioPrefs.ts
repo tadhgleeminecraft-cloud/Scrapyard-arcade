@@ -1,4 +1,4 @@
-const KEY = "cube-runner-3d/muted/v1";
+const KEY = "rustline/muted/v1";
 
 export function loadMuted(): boolean {
   try {
