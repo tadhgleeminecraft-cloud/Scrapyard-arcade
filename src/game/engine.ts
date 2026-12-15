@@ -20,6 +20,8 @@ export class Game {
   jumps = 0;
   deathZ = 0;
   checkpointZ = 0;
+  /** Height of the surface the runner is standing on (ground = 0, or a block top). */
+  support = 0;
 
   constructor(level: Level, practice: boolean) {
     this.level = level;
@@ -35,7 +37,7 @@ export class Game {
   }
 
   get grounded(): boolean {
-    return this.y <= 0.0001;
+    return this.y <= this.support + 0.0004;
   }
 
   start() {
@@ -47,6 +49,7 @@ export class Game {
     if (!this.grounded) return;
     this.vy = JUMP_V;
     this.jumps += 1;
+    this.support = this.y;
   }
 
   /** Full restart. Respawns at the start, or at the latest checkpoint in practice mode. */
@@ -55,6 +58,7 @@ export class Game {
     this.z = fromCheckpoint ? this.checkpointZ : 0;
     this.y = 0;
     this.vy = 0;
+    this.support = 0;
     this.status = "running";
     this.attempts += 1;
     if (!fromCheckpoint) {
@@ -69,24 +73,54 @@ export class Game {
 
     this.runMs += dt * 1000;
 
+    const half = CUBE_SIZE / 2;
+    const prevY = this.y;
+
+    this.z += this.speed * dt;
+
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;
     if (this.y <= 0) {
       this.y = 0;
-      this.vy = 0;
+      if (this.vy < 0) this.vy = 0;
     }
 
-    this.z += this.speed * dt;
-
-    const half = CUBE_SIZE / 2;
-    const cubeTop = this.y + CUBE_SIZE;
+    let support = 0;
 
     for (const obstacle of this.level.obstacles) {
       const b = obstacle.bounds;
       if (b.maxZ < this.z - half || b.minZ > this.z + half) continue;
-      if (cubeTop <= b.minY || this.y >= b.maxY) continue;
-      this.die();
-      return;
+
+      // Spikes are lethal, always.
+      if (obstacle.parts[0].type === "pyramid") {
+        if (this.y < b.maxY && this.y + CUBE_SIZE > b.minY) {
+          this.die();
+          return;
+        }
+        continue;
+      }
+
+      // Blocks and pods are solid: land on top, crash into the side.
+      for (const part of obstacle.parts) {
+        if (part.type !== "box") continue;
+        if (part.z + part.hz < this.z - half || part.z - part.hz > this.z + half) continue;
+
+        const top = part.y + part.hy;
+        const bottom = part.y - part.hy;
+
+        if (prevY >= top - 0.03) {
+          if (top > support) support = top;
+        } else if (this.y < top && this.y + CUBE_SIZE > bottom) {
+          this.die();
+          return;
+        }
+      }
+    }
+
+    this.support = support;
+    if (this.y < support) {
+      this.y = support;
+      if (this.vy < 0) this.vy = 0;
     }
 
     if (this.practice) {

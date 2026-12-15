@@ -403,15 +403,27 @@ export function drawScene(
 
     roundRect(ctx, x0, yt, x1 - x0, yb - yt, Math.min((x1 - x0) * 0.18, unit * 0.14));
     const g = ctx.createLinearGradient(0, yt, 0, yb);
-    g.addColorStop(0, hsl(flyerHue, 88, 34, 0.96));
-    g.addColorStop(0.6, hsl(flyerHue, 82, 20, 0.97));
-    g.addColorStop(1, hsl(flyerHue, 90, 12, 0.97));
+    g.addColorStop(0, hsl(flyerHue, 88, 40, 0.96));
+    g.addColorStop(0.6, hsl(flyerHue, 82, 25, 0.97));
+    g.addColorStop(1, hsl(flyerHue, 90, 14, 0.97));
     ctx.fillStyle = g;
     ctx.fill();
 
     ctx.strokeStyle = hsl(flyerHue, 100, 76, 0.95);
     ctx.lineWidth = Math.max(1.8, unit * 0.024);
     ctx.stroke();
+
+    // lit top surface — these blocks are solid, you can land on them
+    const capH = Math.max(3, unit * 0.1);
+    const cap = ctx.createLinearGradient(0, yt, 0, yt + capH * 2.4);
+    cap.addColorStop(0, hsl(flyerHue, 100, 88, 0.95));
+    cap.addColorStop(0.5, hsl(flyerHue, 100, 68, 0.5));
+    cap.addColorStop(1, hsl(flyerHue, 100, 62, 0));
+    ctx.fillStyle = cap;
+    roundRect(ctx, x0 + 2, yt + 1.5, x1 - x0 - 4, capH * 2.4, capH);
+    ctx.fill();
+    ctx.fillStyle = hsl(flyerHue, 100, 94, 0.95);
+    ctx.fillRect(x0 + 2, yt, x1 - x0 - 4, Math.max(1.6, unit * 0.022));
 
     // inner frame
     const inset = Math.min((x1 - x0) * 0.16, unit * 0.22);
