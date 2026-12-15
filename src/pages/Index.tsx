@@ -65,9 +65,9 @@ const Index = () => {
           </h1>
 
           <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-white/60 sm:text-base">
-            A side-scrolling synthwave gauntlet. You are a square head on two small legs — jump the spikes, land on
-            the blocks, slip under the floating pods — five levels, rising speed, a brand-new synth track for every
-            level, instant retry. The grid does not negotiate.
+            A side-scrolling synthwave gauntlet. You are a square head on two small legs — jump over every spike,
+            dodge the floating gates — five levels, rising speed, a brand-new synth track for every level, instant
+            retry. The grid does not negotiate.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-2.5">
@@ -238,7 +238,7 @@ const Index = () => {
                 </li>
                 <li className="flex items-start gap-2.5">
                   <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-fuchsia-300" />
-                  Spikes kill on contact. Blocks are solid — land on top and keep running, or clear them in one jump.
+                  Spikes and blocks kill. Floating gates kill if you jump into them — stay grounded.
                 </li>
                 <li className="flex items-start gap-2.5">
                   <Flag className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
