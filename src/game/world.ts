@@ -13,16 +13,102 @@ import {
   type Weapon,
 } from "@/lib/loot";
 
-export const ARENA_RADIUS = 21;
+export const ARENA_RADIUS = 38;
 export const PLAYER_RADIUS = 0.55;
 export const STEP = 1 / 60;
 export const BOSS_EVERY = 5;
 export const BOSS_NAME = "FOREMAN";
+export const CACHE_TIME = 26;
 
 export type EnemyKind = "scrapper" | "gunner" | "brute" | "foreman";
 export type DropKind = "health" | "shield" | "weapon";
 export type Tone = "info" | "good" | "bad" | "boss";
 export type WaveState = "prep" | "combat";
+export type ObstacleKind = "wreck" | "container" | "rock" | "barricade";
+
+export interface Obstacle {
+  id: string;
+  kind: ObstacleKind;
+  x: number;
+  z: number;
+  radius: number;
+  rot: number;
+}
+
+/** Solid cover scattered across the yard. Shared by the sim, the renderer and the radar. */
+export const ARENA_OBSTACLES: Obstacle[] = [
+  { id: "barricade-a", kind: "barricade", x: -8.5, z: 8.0, radius: 1.4, rot: 0.55 },
+  { id: "barricade-b", kind: "barricade", x: 9.0, z: 5.0, radius: 1.4, rot: -0.65 },
+  { id: "barricade-c", kind: "barricade", x: 0.0, z: -15.5, radius: 1.4, rot: 1.57 },
+  { id: "barricade-d", kind: "barricade", x: 17.0, z: -3.0, radius: 1.4, rot: 0.15 },
+  { id: "wreck-a", kind: "wreck", x: -14.0, z: -9.5, radius: 1.8, rot: 0.8 },
+  { id: "wreck-b", kind: "wreck", x: 15.5, z: 11.0, radius: 1.8, rot: 2.3 },
+  { id: "wreck-c", kind: "wreck", x: -7.0, z: 22.5, radius: 1.8, rot: 4.0 },
+  { id: "wreck-d", kind: "wreck", x: 22.0, z: -16.5, radius: 1.8, rot: 5.2 },
+  { id: "container-a", kind: "container", x: 11.5, z: -15.5, radius: 2.3, rot: 0.42 },
+  { id: "container-b", kind: "container", x: -20.5, z: 9.0, radius: 2.3, rot: -0.55 },
+  { id: "container-c", kind: "container", x: 16.0, z: 24.0, radius: 2.3, rot: 1.1 },
+  { id: "rock-a", kind: "rock", x: -24.0, z: -16.5, radius: 2.1, rot: 0.3 },
+  { id: "rock-b", kind: "rock", x: 25.0, z: -5.5, radius: 2.1, rot: 1.7 },
+  { id: "rock-c", kind: "rock", x: -2.5, z: 27.0, radius: 2.0, rot: 2.5 },
+  { id: "rock-d", kind: "rock", x: -4.5, z: -25.0, radius: 2.0, rot: 0.9 },
+  { id: "rock-e", kind: "rock", x: -27.0, z: 13.0, radius: 2.0, rot: 1.3 },
+];
+
+export type RadarBlipKind = EnemyKind | DropKind;
+
+export interface RadarBlip {
+  x: number;
+  z: number;
+  kind: RadarBlipKind;
+}
+
+export interface ScrapCache {
+  x: number;
+  z: number;
+  time: number;
+  maxTime: number;
+}
+
+function pushOutOfObstacles(x: number, z: number, radius: number): { x: number; z: number } {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const o of ARENA_OBSTACLES) {
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const min = o.radius + radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= min * min) continue;
+      const d = Math.sqrt(d2) || 0.0001;
+      x = o.x + (dx / d) * min;
+      z = o.z + (dz / d) * min;
+    }
+  }
+  return { x, z };
+}
+
+function isObstacleFree(x: number, z: number, pad: number): boolean {
+  for (const o of ARENA_OBSTACLES) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const min = o.radius + pad;
+    if (dx * dx + dz * dz < min * min) return false;
+  }
+  return true;
+}
+
+function segmentBlocked(x1: number, z1: number, x2: number, z2: number): boolean {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const len2 = dx * dx + dz * dz;
+  if (len2 < 1e-6) return false;
+  for (const o of ARENA_OBSTACLES) {
+    const t = clamp(((o.x - x1) * dx + (o.z - z1) * dz) / len2, 0, 1);
+    const cx = x1 + dx * t - o.x;
+    const cz = z1 + dz * t - o.z;
+    if (cx * cx + cz * cz < o.radius * o.radius) return true;
+  }
+  return false;
+}
 
 export interface Banner {
   id: number;
@@ -184,7 +270,10 @@ export type GameEvent =
   | { type: "reload"; slot: number }
   | { type: "reloaded"; slot: number }
   | { type: "empty" }
-  | { type: "bossEnrage"; x: number; z: number };
+  | { type: "bossEnrage"; x: number; z: number }
+  | { type: "cacheSpawn"; x: number; z: number }
+  | { type: "cache"; x: number; z: number; bonus: number }
+  | { type: "impact"; x: number; z: number };
 
 export interface HudWeapon {
   name: string;
@@ -245,6 +334,9 @@ export interface HudSnapshot {
   kills: number;
   time: number;
   alive: boolean;
+  playerPos: { x: number; z: number; angle: number };
+  blips: RadarBlip[];
+  cache: ScrapCache | null;
 }
 
 const ENEMY_STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; damage: number; xp: number; score: number }> = {
