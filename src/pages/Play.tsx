@@ -1,20 +1,22 @@
 import { useEffect } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import GameScreen from "@/components/GameScreen";
-import { getLevel } from "@/lib/levels";
+import { getClass, isClassId } from "@/lib/classes";
 
 const Play = () => {
-  const { levelId, mode } = useParams<{ levelId: string; mode: string }>();
-  const level = getLevel(levelId);
-  const practice = mode === "practice";
+  const { classId } = useParams<{ classId: string }>();
 
   useEffect(() => {
-    if (level) document.title = `${level.name} — Cube Runner 2D`;
-  }, [level]);
+    if (!isClassId(classId)) return;
+    document.title = `${getClass(classId).name} — RUSTLINE`;
+    return () => {
+      document.title = "RUSTLINE — Cel-Shaded Arena Looter-Shooter";
+    };
+  }, [classId]);
 
-  if (!level) return <Navigate to="/" replace />;
+  if (!isClassId(classId)) return <Navigate to="/" replace />;
 
-  return <GameScreen key={`${level.id}-${practice ? "practice" : "classic"}`} level={level} practice={practice} />;
+  return <GameScreen key={classId} classId={classId} />;
 };
 
 export default Play;
