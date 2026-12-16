@@ -18,20 +18,7 @@ export default {
       },
     },
     extend: {
-      fontFamily: {
-        bang: ['"Bowlby One"', "ui-sans-serif", "system-ui", "sans-serif"],
-        display: ['"Chakra Petch"', "ui-sans-serif", "system-ui", "sans-serif"],
-        body: ['"Space Grotesk"', "ui-sans-serif", "system-ui", "sans-serif"],
-      },
       colors: {
-        ink: "#1b1a2e",
-        paper: "#fbf3e2",
-        cream: "#f3e6cc",
-        teal: "#14b8a6",
-        coral: "#f2543d",
-        amber: "#f5a524",
-        violet: "#6c5ce7",
-        mint: "#2fbf71",
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",

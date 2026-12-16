@@ -1,12 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, Crown, Play, RotateCcw, Skull, Swords, Timer, Trophy } from "lucide-react";
-import BrandMark from "@/components/BrandMark";
-import HeroPortrait from "@/components/HeroPortrait";
-import { MadeWithDyad } from "@/components/made-with-dyad";
-import { CLASS_LIST, getClass } from "@/lib/classes";
-import { formatClock, formatNumber } from "@/lib/palette";
-import { loadRecords, resetRecords, type Records } from "@/lib/records";
+import { ChevronLeft, Flame, Footprints, RotateCcw, Skull, Timer, Trophy, Zap } from "lucide-react";
+import SynthBackdrop from "@/components/SynthBackdrop";
+import SquareHeadMark from "@/components/SquareHeadMark";
+import { LEVELS } from "@/lib/levels";
+import { formatDuration, formatMs, hv, levelAccent } from "@/lib/palette";
+import { loadStats, resetStats, totalBest, type GameStats } from "@/lib/stats";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -19,247 +18,142 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { cn } from "@/lib/utils";
-
-const formatRunDate = (iso: string): string => {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-};
 
 const Stats = () => {
-  const [records, setRecords] = useState<Records>(() => loadRecords());
+  const [stats, setStats] = useState<GameStats>(() => loadStats());
+  const overall = useMemo(() => totalBest(stats), [stats]);
 
   const totals = [
-    {
-      label: "Best score",
-      value: records.bestScore > 0 ? formatNumber(records.bestScore) : "—",
-      icon: Trophy,
-      color: "#f5a524",
-    },
-    {
-      label: "Best wave",
-      value: records.bestWave > 0 ? String(records.bestWave) : "—",
-      icon: Crown,
-      color: "#f2543d",
-    },
-    { label: "Total kills", value: formatNumber(records.totalKills), icon: Skull, color: "#f2543d" },
-    { label: "Runs", value: String(records.totalRuns), icon: Swords, color: "#6c5ce7" },
-    {
-      label: "Longest run",
-      value: records.bestTimeSec > 0 ? formatClock(records.bestTimeSec) : "—",
-      icon: Timer,
-      color: "#14b8a6",
-    },
+    { label: "Attempts", value: String(stats.attempts), icon: <Zap className="h-4 w-4" /> },
+    { label: "Wipeouts", value: String(stats.deaths), icon: <Skull className="h-4 w-4" /> },
+    { label: "Jumps", value: String(stats.jumps), icon: <Footprints className="h-4 w-4" /> },
+    { label: "Clears", value: String(stats.completions), icon: <Trophy className="h-4 w-4" /> },
+    { label: "Time on grid", value: formatDuration(stats.playTimeMs), icon: <Timer className="h-4 w-4" /> },
+    { label: "Avg. best", value: `${overall}%`, icon: <Flame className="h-4 w-4" /> },
   ];
 
   return (
-    <div className="relative min-h-[100dvh] overflow-hidden bg-paper font-body text-ink">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <div className="halftone absolute -right-24 -top-16 h-80 w-80 rounded-full opacity-60" />
-        <div className="absolute -left-24 top-[30rem] h-64 w-64 rotate-12 rounded-[3rem] border-[3px] border-ink/10 bg-cream/80" />
-        <div className="absolute -right-16 bottom-10 h-56 w-56 -rotate-12 rounded-full bg-amber/20" />
-      </div>
+    <div className="relative min-h-[100dvh] bg-[#05030f] text-white">
+      <SynthBackdrop hue={268} />
+      <div className="scanlines pointer-events-none absolute inset-0" />
 
-      <div className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-4 sm:px-6 sm:pt-5">
+      <div className="relative z-10 mx-auto w-full max-w-4xl px-5 pb-16 pt-6 sm:px-8 sm:pt-8">
         <header className="flex items-center justify-between gap-3">
-          <BrandMark />
           <Link
             to="/"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl ink-border bg-paper px-3.5 font-display text-[11px] font-bold uppercase tracking-[0.16em] ink-shadow-sm transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+            className="flex items-center gap-2 rounded-2xl border border-white/12 bg-white/[0.04] px-3 py-2.5 text-sm text-white/70 backdrop-blur-md transition hover:border-white/25 hover:text-white"
           >
-            <ChevronLeft className="h-4 w-4" strokeWidth={3} /> Base
+            <ChevronLeft className="h-4 w-4" />
+            <span className="font-display text-[11px] uppercase tracking-[0.16em]">Levels</span>
           </Link>
+          <div className="flex items-center gap-2.5">
+            <SquareHeadMark size={34} hue={268} />
+            <span className="font-display text-[10px] uppercase tracking-[0.34em] text-white/35">Runner stats</span>
+          </div>
         </header>
 
-        <section className="mt-8 animate-glide-in sm:mt-10">
-          <p className="font-display text-[10px] font-bold uppercase tracking-[0.28em] text-ink/50">
-            Local scrapbook
-          </p>
-          <h1 className="mt-1.5 font-bang text-4xl leading-[0.9] sm:text-6xl">
-            YOUR <span className="text-coral">RECORD</span>
+        <section className="mt-10 animate-glide-in">
+          <h1 className="font-display text-[clamp(2rem,6vw,3rem)] font-bold uppercase leading-none tracking-[0.04em] text-white">
+            Your record
           </h1>
-          <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink/70 sm:text-base">
-            Every run is saved in this browser, not on a server. Hit reset whenever you want a clean slate.
+          <p className="mt-2 text-sm text-white/50">
+            Everything is stored locally in this browser — wipe it whenever you want a clean slate.
           </p>
         </section>
 
-        {/* totals */}
-        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {totals.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div key={item.label} className="relative overflow-hidden rounded-2xl ink-border bg-paper p-3 pt-4 ink-shadow-sm">
-                <span className="absolute inset-x-0 top-0 h-1.5" style={{ background: item.color }} />
-                <div className="flex items-center gap-2">
-                  <span
-                    className="grid h-8 w-8 shrink-0 -rotate-3 place-items-center rounded-lg ink-border"
-                    style={{ background: item.color }}
-                  >
-                    <Icon className="h-4 w-4" strokeWidth={2.8} />
-                  </span>
-                  <p className="font-display text-[9px] font-bold uppercase leading-tight tracking-[0.16em] text-ink/55">
-                    {item.label}
-                  </p>
-                </div>
-                <p className="mt-2 font-bang text-2xl leading-none tabular">{item.value}</p>
-              </div>
-            );
-          })}
+        <section className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {totals.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-3xl border border-white/10 bg-white/[0.035] p-4 backdrop-blur-md"
+            >
+              <div className="flex items-center gap-2 text-[#22e6ff]">{item.icon}</div>
+              <p className="font-display mt-2.5 text-2xl font-bold tabular-nums text-white">{item.value}</p>
+              <p className="font-display mt-0.5 text-[9px] uppercase tracking-[0.2em] text-white/35">{item.label}</p>
+            </div>
+          ))}
         </section>
 
-        {/* per hero */}
         <section className="mt-10">
-          <div className="flex items-end justify-between gap-3">
-            <h2 className="font-bang text-2xl leading-none sm:text-3xl">BY HERO</h2>
-            <span className="hidden font-display text-[10px] font-bold uppercase tracking-[0.2em] text-ink/45 sm:block">
-              4 mechanics · 1 scrapyard
-            </span>
-          </div>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {CLASS_LIST.map((hero) => {
-              const rec = records.perClass[hero.id];
+          <h2 className="font-display text-sm font-bold uppercase tracking-[0.26em] text-white/80">Per level</h2>
+          <div className="mt-4 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.025] backdrop-blur-md">
+            {LEVELS.map((level, index) => {
+              const record = stats.levels[level.id];
+              const best = record?.bestPercent ?? 0;
+              const accent = levelAccent(level.hue);
               return (
-                <article key={hero.id} className="flex flex-col rounded-3xl ink-border bg-paper p-3 ink-shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <HeroPortrait classId={hero.id} className="h-20 w-auto shrink-0 -rotate-2" />
-                    <div className="min-w-0">
-                      <h3 className="font-bang text-2xl leading-none">{hero.name}</h3>
-                      <p className="mt-1 font-display text-[9px] font-bold uppercase tracking-[0.16em] text-ink/55">
-                        {hero.role}
+                <div
+                  key={level.id}
+                  className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5 ${
+                    index > 0 ? "border-t border-white/8" : ""
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: accent.solid, boxShadow: `0 0 10px ${accent.solid}` }}
+                      />
+                      <p className="font-display truncate text-sm font-semibold uppercase tracking-[0.08em] text-white">
+                        {level.name}
                       </p>
-                      <p className="mt-1.5 font-display text-[10px] font-semibold text-ink/65">
-                        {rec.runs} {rec.runs === 1 ? "run" : "runs"}
-                      </p>
+                      <span className="font-display shrink-0 text-[9px] uppercase tracking-[0.16em] text-white/30">
+                        {level.difficulty}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(best, 1.5)}%`,
+                          background: `linear-gradient(90deg, ${accent.solid}, ${hv((level.hue + 60) % 360, 100, 70)})`,
+                        }}
+                      />
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <div className="rounded-xl border-2 border-ink bg-cream px-2 py-1.5">
-                      <p className="font-display text-[8px] font-bold uppercase tracking-[0.16em] text-ink/55">
-                        Best wave
-                      </p>
-                      <p className="font-bang text-lg leading-tight tabular">{rec.bestWave > 0 ? rec.bestWave : "—"}</p>
-                    </div>
-                    <div className="rounded-xl border-2 border-ink bg-cream px-2 py-1.5">
-                      <p className="font-display text-[8px] font-bold uppercase tracking-[0.16em] text-ink/55">
-                        Best score
-                      </p>
-                      <p className="font-bang text-lg leading-tight tabular">
-                        {rec.bestScore > 0 ? formatNumber(rec.bestScore) : "—"}
-                      </p>
-                    </div>
+                  <div className="flex items-center gap-4 font-display text-[11px] tabular-nums text-white/55">
+                    <Metric label="Best" value={`${best}%`} highlight={best >= 100} />
+                    <Metric label="Tries" value={String(record?.attempts ?? 0)} />
+                    <Metric label="Time" value={formatMs(record?.bestTimeMs ?? null)} />
                   </div>
-
-                  <Link
-                    to={`/play/${hero.id}`}
-                    className="mt-3 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl ink-border bg-ink font-display text-[10px] font-bold uppercase tracking-[0.14em] text-paper ink-shadow-sm transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
-                  >
-                    <Play className="h-3 w-3" strokeWidth={3} fill="currentColor" /> Deploy {hero.name}
-                  </Link>
-                </article>
+                </div>
               );
             })}
           </div>
         </section>
 
-        {/* recent runs */}
-        <section className="mt-10">
-          <div className="flex items-end justify-between gap-3">
-            <h2 className="font-bang text-2xl leading-none sm:text-3xl">RECENT RUNS</h2>
-            <span className="hidden font-display text-[10px] font-bold uppercase tracking-[0.2em] text-ink/45 sm:block">
-              Last {records.recent.length || 0} of 12
-            </span>
-          </div>
-
-          {records.recent.length === 0 ? (
-            <div className="mt-4 flex flex-col items-center gap-3 rounded-3xl border-[3px] border-dashed border-ink/30 bg-cream/60 px-5 py-9 text-center">
-              <span className="grid h-14 w-14 -rotate-6 place-items-center rounded-2xl ink-border bg-amber ink-shadow-sm">
-                <Skull className="h-7 w-7" strokeWidth={2.8} />
-              </span>
-              <p className="font-bang text-2xl leading-none">NOTHING SCRAPPED YET</p>
-              <p className="max-w-xs text-sm text-ink/65">
-                Survive a few waves and your runs will show up here.
-              </p>
-              <Button
-                asChild
-                className="mt-1 h-11 cursor-pointer rounded-xl border-[3px] border-ink bg-amber px-5 font-display text-xs font-bold uppercase tracking-[0.14em] text-ink ink-shadow-sm hover:bg-[#ffb937]"
-              >
-                <Link to="/">
-                  <Play className="h-3.5 w-3.5" strokeWidth={3} fill="currentColor" /> Pick a hero
-                </Link>
-              </Button>
-            </div>
-          ) : (
-            <div className="mt-4 overflow-hidden rounded-3xl ink-border bg-paper ink-shadow-sm">
-              {records.recent.map((run, index) => {
-                const cls = getClass(run.classId);
-                return (
-                  <div
-                    key={run.id}
-                    className={cn(
-                      "flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:flex-nowrap sm:px-4",
-                      index > 0 && "border-t-2 border-ink/10",
-                    )}
-                  >
-                    <span
-                      className="grid h-8 w-8 shrink-0 -rotate-3 place-items-center rounded-lg ink-border font-bang text-sm leading-none"
-                      style={{ background: cls.color }}
-                    >
-                      {cls.name.slice(0, 1)}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-display text-xs font-bold uppercase tracking-[0.12em]">{cls.name}</span>
-                        <span className="rounded-md bg-ink px-1.5 py-0.5 font-display text-[8px] font-bold uppercase leading-none tracking-[0.12em] text-amber">
-                          Wave {run.wave}
-                        </span>
-                      </div>
-                      <p className="mt-1 font-display text-[9px] font-bold uppercase tracking-[0.1em] text-ink/55">
-                        {run.kills} kills · lvl {run.level} · {formatClock(run.timeSec)} · {formatRunDate(run.date)}
-                      </p>
-                    </div>
-                    <p className="shrink-0 font-bang text-xl leading-none tabular">{formatNumber(run.score)}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* reset */}
-        <section className="mt-10 flex flex-col gap-3 rounded-3xl ink-border bg-paper p-4 ink-shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <section className="mt-10 flex flex-col gap-3 rounded-3xl border border-white/10 bg-white/[0.025] p-5 backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-display text-sm font-bold uppercase tracking-[0.14em]">Reset records</p>
-            <p className="mt-1 text-xs text-ink/65">
-              Wipes best scores, wave records, totals and recent runs from this browser.
-            </p>
+            <p className="font-display text-sm font-semibold uppercase tracking-[0.16em] text-white/80">Reset progress</p>
+            <p className="mt-1 text-xs text-white/40">Clears best scores, attempts and totals for every level.</p>
           </div>
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button
                 variant="outline"
-                className="h-11 shrink-0 cursor-pointer rounded-xl border-[3px] border-ink bg-paper px-4 font-display text-[11px] font-bold uppercase tracking-[0.14em] text-ink ink-shadow-sm hover:bg-cream hover:text-ink"
+                className="h-11 rounded-2xl border-red-400/30 bg-red-400/10 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-red-200 hover:bg-red-400/20 hover:text-red-100"
               >
-                <RotateCcw className="mr-2 h-3.5 w-3.5" strokeWidth={3} /> Reset all
+                <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                Reset all
               </Button>
             </AlertDialogTrigger>
-            <AlertDialogContent className="rounded-3xl border-[3px] border-ink bg-paper text-ink shadow-[8px_8px_0_0_#1b1a2e]">
+            <AlertDialogContent className="rounded-3xl border-white/12 bg-[#0b0720] text-white">
               <AlertDialogHeader>
-                <AlertDialogTitle className="font-bang text-2xl uppercase leading-none">
+                <AlertDialogTitle className="font-display uppercase tracking-[0.1em]">
                   Wipe every record?
                 </AlertDialogTitle>
-                <AlertDialogDescription className="font-body text-sm text-ink/70">
-                  Every best score, best wave and recent run will be permanently deleted from this browser.
+                <AlertDialogDescription className="text-white/55">
+                  Your best percentages, attempt counts and totals will be permanently deleted from this browser.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel className="rounded-xl border-2 border-ink bg-paper font-display text-xs font-bold uppercase tracking-[0.12em] text-ink hover:bg-cream hover:text-ink">
+                <AlertDialogCancel className="rounded-xl border-white/15 bg-transparent text-white/70 hover:bg-white/10 hover:text-white">
                   Keep it
                 </AlertDialogCancel>
                 <AlertDialogAction
-                  className="rounded-xl border-2 border-ink bg-[#d93a26] font-display text-xs font-bold uppercase tracking-[0.12em] text-paper hover:bg-[#c5321f]"
-                  onClick={() => setRecords(resetRecords())}
+                  className="rounded-xl bg-red-500 text-white hover:bg-red-400"
+                  onClick={() => setStats(resetStats())}
                 >
                   Wipe records
                 </AlertDialogAction>
@@ -267,15 +161,16 @@ const Stats = () => {
             </AlertDialogContent>
           </AlertDialog>
         </section>
-
-        <footer className="mt-10 flex flex-col gap-2 border-t-[3px] border-ink/15 pt-5 font-display text-[10px] font-bold uppercase tracking-[0.18em] text-ink/50 sm:flex-row sm:items-center sm:justify-between">
-          <span>RUSTLINE · local scrapbook</span>
-          <span>Records never leave this device</span>
-        </footer>
-        <MadeWithDyad />
       </div>
     </div>
   );
 };
+
+const Metric = ({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) => (
+  <div className="text-right">
+    <p className="text-[9px] uppercase tracking-[0.16em] text-white/30">{label}</p>
+    <p className={`mt-0.5 font-semibold ${highlight ? "text-emerald-300" : "text-white/80"}`}>{value}</p>
+  </div>
+);
 
 export default Stats;
