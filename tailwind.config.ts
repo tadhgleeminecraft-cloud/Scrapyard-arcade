@@ -2,36 +2,23 @@ import type { Config } from "tailwindcss";
 
 export default {
   darkMode: ["class"],
-  content: [
-    "./pages/**/*.{ts,tsx}",
-    "./components/**/*.{ts,tsx}",
-    "./app/**/*.{ts,tsx}",
-    "./src/**/*.{ts,tsx}",
-  ],
+  content: ["./pages/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./src/**/*.{ts,tsx}"],
   prefix: "",
   theme: {
     container: {
       center: true,
-      padding: "2rem",
+      padding: "1.25rem",
       screens: {
-        "2xl": "1400px",
+        "2xl": "1280px",
       },
     },
     extend: {
       fontFamily: {
-        bang: ['"Bowlby One"', "ui-sans-serif", "system-ui", "sans-serif"],
+        bang: ['"Bowlby One"', "Impact", "system-ui", "sans-serif"],
         display: ['"Chakra Petch"', "ui-sans-serif", "system-ui", "sans-serif"],
         body: ['"Space Grotesk"', "ui-sans-serif", "system-ui", "sans-serif"],
       },
       colors: {
-        ink: "#1b1a2e",
-        paper: "#fbf3e2",
-        cream: "#f3e6cc",
-        teal: "#14b8a6",
-        coral: "#f2543d",
-        amber: "#f5a524",
-        violet: "#6c5ce7",
-        mint: "#2fbf71",
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
@@ -65,23 +52,24 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        sidebar: {
-          DEFAULT: "hsl(var(--sidebar-background))",
-          foreground: "hsl(var(--sidebar-foreground))",
-          primary: "hsl(var(--sidebar-primary))",
-          "primary-foreground": "hsl(var(--sidebar-primary-foreground))",
-          accent: "hsl(var(--sidebar-accent))",
-          "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
-          border: "hsl(var(--sidebar-border))",
-          ring: "hsl(var(--sidebar-ring))",
-        },
+        ink: "#1b1a2e",
+        paper: "#fff6e8",
+        cream: "#fbe6c4",
+        teal: "#0e9a9a",
+        "teal-deep": "#0a6f74",
+        coral: "#f2543d",
+        amber: "#f7b32b",
+        violet: "#7b5bd6",
+        mint: "#3ec98a",
+        sky: "#3aa8e0",
+        sand: "#e8b56b",
+        rust: "#c96a3a",
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
       },
-      /* extra stops so color opacity modifiers such as bg-white/8 resolve */
       opacity: {
         2: "0.02",
         3: "0.03",
@@ -104,20 +92,12 @@ export default {
       },
       keyframes: {
         "accordion-down": {
-          from: {
-            height: "0",
-          },
-          to: {
-            height: "var(--radix-accordion-content-height)",
-          },
+          from: { height: "0" },
+          to: { height: "var(--radix-accordion-content-height)" },
         },
         "accordion-up": {
-          from: {
-            height: "var(--radix-accordion-content-height)",
-          },
-          to: {
-            height: "0",
-          },
+          from: { height: "var(--radix-accordion-content-height)" },
+          to: { height: "0" },
         },
       },
       animation: {

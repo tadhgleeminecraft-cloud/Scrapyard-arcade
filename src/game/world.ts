@@ -1,12 +1,10 @@
-/**
- * RUSTLINE simulation. Pure logic on the arena plane (x, z), fixed 60Hz steps.
- * No rendering or React in here — the renderer, HUD and audio read from this.
- */
-import { getClass, type ClassId } from "@/lib/classes";
+import { CLASSES, type ClassId } from "@/lib/classes";
 import {
   backupWeapon,
   rollWeapon,
   starterWeapon,
+  weaponStats,
+  weaponDps,
   type ArchetypeId,
   type ModId,
   type RarityId,
@@ -18,36 +16,22 @@ export const PLAYER_RADIUS = 0.55;
 export const STEP = 1 / 60;
 export const BOSS_EVERY = 5;
 export const BOSS_NAME = "FOREMAN";
+export const INTERACT_RANGE = 3.2;
 
+const MAX_ALIVE = 16;
+const MAX_DROPS = 12;
+const MAX_SHOTS = 140;
+
+export type Phase = "prep" | "combat" | "intermission" | "dead";
 export type EnemyKind = "scrapper" | "gunner" | "brute" | "foreman";
-export type DropKind = "health" | "shield" | "weapon";
-export type Tone = "info" | "good" | "bad" | "boss";
-export type WaveState = "prep" | "combat";
-
-export interface Banner {
-  id: number;
-  title: string;
-  sub: string;
-  tone: Tone;
-}
-
-export interface Telegraph {
-  timer: number;
-  duration: number;
-  radius: number;
-  x: number;
-  z: number;
-}
+export type DropKind = "weapon" | "health" | "shield";
 
 export interface Enemy {
   id: number;
   kind: EnemyKind;
   x: number;
   z: number;
-  vx: number;
-  vz: number;
-  kx: number;
-  kz: number;
+  angle: number;
   hp: number;
   maxHp: number;
   radius: number;
@@ -55,20 +39,24 @@ export interface Enemy {
   damage: number;
   xp: number;
   score: number;
-  angle: number;
+  hitFlash: number;
+  attackCd: number;
+  lunge: number;
+  kx: number;
+  kz: number;
   spawnTimer: number;
   spawnMax: number;
-  attackTimer: number;
-  fireTimer: number;
-  strafe: number;
-  strafeTimer: number;
-  hitFlash: number;
-  lunge: number;
-  telegraph: Telegraph | null;
-  patternTimer: number;
-  patternIndex: number;
+  walkPhase: number;
+  moving: boolean;
   enraged: boolean;
-  dead: boolean;
+  strafeDir: number;
+  slamTimer: number;
+  slamMax: number;
+  slamCd: number;
+  slamX: number;
+  slamZ: number;
+  slamRadius: number;
+  burstAngle: number;
 }
 
 export interface EnemyShot {
@@ -77,11 +65,10 @@ export interface EnemyShot {
   z: number;
   vx: number;
   vz: number;
-  radius: number;
-  damage: number;
   life: number;
+  damage: number;
+  radius: number;
   kind: EnemyKind;
-  dead?: boolean;
 }
 
 export interface Drop {
@@ -90,909 +77,1229 @@ export interface Drop {
   x: number;
   z: number;
   age: number;
-  life: number;
-  maxLife: number;
-  taken: boolean;
+  amount: number;
+  /** Present for weapon drops; mutates when swapped back onto the ground. */
   weapon?: Weapon;
 }
 
 export interface Turret {
   x: number;
   z: number;
+  life: number;
+  maxLife: number;
+  cd: number;
   angle: number;
-  time: number;
-  maxTime: number;
-  fireTimer: number;
-  recoil: number;
 }
 
 export interface PlayerState {
-  classId: ClassId;
   x: number;
   z: number;
   vx: number;
   vz: number;
-  knockX: number;
-  knockZ: number;
   angle: number;
+  aimAngle: number;
   hp: number;
   maxHp: number;
   shield: number;
   maxShield: number;
-  shieldDelay: number;
-  level: number;
-  xp: number;
-  xpNext: number;
-  damageMult: number;
-  weapons: [Weapon, Weapon];
-  slot: number;
-  ammo: [number, number];
-  reloadSlot: number;
-  reloadTimer: number;
-  reloadDuration: number;
-  fireTimer: number;
-  abilityCooldown: number;
-  abilityTimer: number;
-  dashTimer: number;
-  dashX: number;
-  dashZ: number;
+  shieldTimer: number;
   invuln: number;
-  guaranteedCrit: number;
-  rampageTimer: number;
-  alive: boolean;
-  hitFlash: number;
+  xp: number;
+  level: number;
+  xpNext: number;
+  slots: [Weapon, Weapon];
+  slotAmmo: [number, number];
+  active: number;
+  ammo: number;
+  reloadTimer: number;
+  reloadTotal: number;
+  fireCd: number;
+  abilityCd: number;
+  abilityMax: number;
+  dashTimer: number;
+  dashMax: number;
+  dashDirX: number;
+  dashDirZ: number;
+  dashInvuln: number;
+  rampage: number;
+  critReady: boolean;
   walkPhase: number;
   moving: boolean;
+  speedNow: number;
 }
 
 export interface InputState {
+  /** World-space movement direction, each axis roughly -1..1. */
   moveX: number;
   moveZ: number;
-  aimX: number;
-  aimZ: number;
   firing: boolean;
   autoAim: boolean;
+  /** World-space point the player is aiming at. */
+  aimX: number;
+  aimZ: number;
+}
+
+export interface Banner {
+  id: number;
+  title: string;
+  sub: string;
+  tone: "info" | "good" | "warn" | "boss";
 }
 
 export type GameEvent =
   | {
       type: "shot";
-      fromX: number;
-      fromZ: number;
-      toX: number;
-      toZ: number;
-      crit: boolean;
-      rarity: RarityId;
+      x: number;
+      z: number;
+      angle: number;
       archetype: ArchetypeId;
-      turret?: boolean;
+      rarity: RarityId;
+      crit: boolean;
+      pellets: number;
+      spread: number;
+      range: number;
+      turret: boolean;
     }
-  | { type: "explosion"; x: number; z: number; radius: number; color: string }
-  | { type: "hit"; x: number; z: number; crit: boolean; damage: number; kind: EnemyKind }
-  | { type: "kill"; x: number; z: number; kind: EnemyKind; boss: boolean }
-  | { type: "hurt"; amount: number; shield: boolean; x: number; z: number }
+  | { type: "kill"; x: number; z: number; kind: EnemyKind; score: number }
+  | { type: "hurt"; amount: number; x: number; z: number; fatal: boolean }
   | { type: "shieldBreak"; x: number; z: number }
-  | { type: "pickup"; kind: DropKind; x: number; z: number; rarity?: RarityId }
-  | { type: "ability"; classId: ClassId; x: number; z: number }
-  | { type: "enemyShot"; x: number; z: number; kind: EnemyKind }
+  | { type: "death"; x: number; z: number }
+  | { type: "pickup"; x: number; z: number; kind: DropKind; rarity?: RarityId }
+  | { type: "reload" }
+  | { type: "reloaded" }
+  | { type: "swap" }
+  | { type: "ability"; classId: ClassId; name: string }
+  | { type: "explosion"; x: number; z: number; radius: number; color?: string }
   | { type: "slam"; x: number; z: number; radius: number }
   | { type: "spawn"; x: number; z: number; kind: EnemyKind }
+  | { type: "levelUp"; level: number }
   | { type: "wave"; wave: number; boss: boolean }
-  | { type: "waveClear"; wave: number }
-  | { type: "levelUp"; level: number; x: number; z: number }
-  | { type: "death"; x: number; z: number }
-  | { type: "swap"; slot: number }
-  | { type: "reload"; slot: number }
-  | { type: "reloaded"; slot: number }
-  | { type: "empty" }
-  | { type: "bossEnrage"; x: number; z: number };
+  | { type: "waveClear"; wave: number; bonus: number }
+  | { type: "bossEnrage"; x: number; z: number }
+  | { type: "enemyShot"; x: number; z: number; kind: EnemyKind };
 
 export interface HudWeapon {
   name: string;
   rarity: RarityId;
   archetype: ArchetypeId;
-  dps: number;
-  mods: ModId[];
   level: number;
-  ammo: number;
-  magSize: number;
-  reloading: boolean;
-  reloadProgress: number;
+  mods: ModId[];
+  dps: number;
+  mag: number;
+  auto: boolean;
 }
 
-export interface HudDrop {
+export interface HudNearDrop {
+  id: number;
+  kind: DropKind;
   name: string;
   rarity: RarityId;
-  archetype: ArchetypeId;
   dps: number;
+  diff: number;
+  archetype: ArchetypeId;
+  weaponLevel: number;
   mods: ModId[];
-  level: number;
-  compareDps: number;
-  better: boolean;
+  mag: number;
 }
 
-export interface HudAbility {
+export interface HudBoss {
   name: string;
-  cooldown: number;
-  cooldownMax: number;
-  active: boolean;
-  timer: number;
-  duration: number;
+  hp: number;
+  maxHp: number;
+  enraged: boolean;
 }
 
 export interface HudSnapshot {
+  phase: Phase;
   classId: ClassId;
+  wave: number;
+  score: number;
+  kills: number;
+  time: number;
+  enemies: number;
+  enemiesLeft: number;
+  boss: HudBoss | null;
   hp: number;
   maxHp: number;
   shield: number;
   maxShield: number;
-  level: number;
   xp: number;
   xpNext: number;
-  wave: number;
-  waveState: WaveState;
-  intermission: number;
-  enemiesLeft: number;
-  boss: { name: string; hp: number; maxHp: number; enraged: boolean } | null;
-  weapons: [HudWeapon, HudWeapon];
-  slot: number;
-  ability: HudAbility;
-  guaranteedCrit: boolean;
-  rampageTimer: number;
-  turretTime: number;
+  level: number;
+  active: number;
+  slots: [HudWeapon, HudWeapon];
+  ammo: number;
+  mag: number;
+  reloading: boolean;
+  reload: number;
+  reloadLeft: number;
+  ability: { name: string; desc: string; cd: number; max: number };
+  rampage: number;
+  critReady: boolean;
+  turretLife: number;
+  nearDrop: HudNearDrop | null;
   banner: Banner | null;
-  nearDrop: HudDrop | null;
-  score: number;
-  kills: number;
-  time: number;
-  alive: boolean;
+  intermission: number;
+  nextBoss: boolean;
+  dashActive: boolean;
 }
 
-const ENEMY_STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; damage: number; xp: number; score: number }> = {
-  scrapper: { hp: 34, speed: 5.2, radius: 0.62, damage: 9, xp: 8, score: 45 },
-  gunner: { hp: 48, speed: 3.5, radius: 0.72, damage: 8, xp: 13, score: 80 },
-  brute: { hp: 155, speed: 2.5, radius: 1.15, damage: 20, xp: 28, score: 180 },
-  foreman: { hp: 780, speed: 2.4, radius: 1.8, damage: 24, xp: 180, score: 1500 },
-};
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function approachAngle(cur: number, target: number, t: number): number {
+  let diff = target - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * clamp(t, 0, 1);
+}
+
+function shuffle<T>(arr: T[], rng: () => number): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+const ENEMY_BASE: Record<EnemyKind, { hp: number; speed: number; radius: number; damage: number; xp: number; score: number; spawn: number }> = {
+  scrapper: { hp: 36, speed: 4.6, radius: 0.72, damage: 9, xp: 10, score: 10, spawn: 0.55 },
+  gunner: { hp: 30, speed: 3.0, radius: 0.68, damage: 8, xp: 14, score: 15, spawn: 0.6 },
+  brute: { hp: 130, speed: 2.5, radius: 1.2, damage: 14, xp: 28, score: 30, spawn: 0.9 },
+  foreman: { hp: 520, speed: 2.7, radius: 1.9, damage: 18, xp: 130, score: 250, spawn: 1.4 },
+};
 
 export class Game {
   readonly classId: ClassId;
+  phase: Phase = "prep";
+  wave = 0;
+  score = 0;
+  kills = 0;
+  time = 0;
   player!: PlayerState;
   enemies: Enemy[] = [];
-  shots: EnemyShot[] = [];
+  enemyShots: EnemyShot[] = [];
   drops: Drop[] = [];
-  turret: Turret | null = null;
-  events: GameEvent[] = [];
-  input: InputState = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 8, firing: false, autoAim: false };
-  wave = 0;
-  waveState: WaveState = "prep";
-  intermission = 1.0;
-  time = 0;
-  kills = 0;
-  score = 0;
+  turrets: Turret[] = [];
+  input: InputState = { moveX: 0, moveZ: 0, firing: false, autoAim: false, aimX: 0, aimZ: 1 };
   banner: Banner | null = null;
-  bannerTimer = 0;
-  private spawnQueue: { kind: EnemyKind; delay: number }[] = [];
+
+  private bannerT = 0;
+  private intermission = 0;
+  private queue: EnemyKind[] = [];
+  private spawnTimer = 0;
+  private spawnInterval = 1;
+  private events: GameEvent[] = [];
   private nextId = 1;
   private bannerSeq = 1;
   private rng: () => number;
 
-  constructor(classId: ClassId, rng: () => number = Math.random) {
+  constructor(classId: ClassId) {
     this.classId = classId;
-    this.rng = rng;
+    this.rng = mulberry32((Date.now() & 0xffffffff) ^ (Math.random() * 0xffffffff));
     this.reset();
   }
 
   reset(): void {
-    const cls = getClass(this.classId);
-    const main = starterWeapon();
-    const backup = backupWeapon();
-    this.enemies = [];
-    this.shots = [];
-    this.drops = [];
-    this.turret = null;
-    this.events = [];
+    const cls = CLASSES[this.classId];
+    const starter = starterWeapon(this.classId, `w${this.nextId++}`);
+    const backup = backupWeapon(`w${this.nextId++}`);
+    this.phase = "prep";
     this.wave = 0;
-    this.waveState = "prep";
-    this.intermission = 1.1;
-    this.time = 0;
-    this.kills = 0;
     this.score = 0;
-    this.banner = null;
-    this.bannerTimer = 0;
-    this.spawnQueue = [];
-    this.nextId = 1;
+    this.kills = 0;
+    this.time = 0;
+    this.enemies = [];
+    this.enemyShots = [];
+    this.drops = [];
+    this.turrets = [];
+    this.queue = [];
+    this.spawnTimer = 0;
+    this.intermission = 0;
+    this.events = [];
+    this.input = { moveX: 0, moveZ: 0, firing: false, autoAim: false, aimX: 0, aimZ: 1 };
     this.player = {
-      classId: this.classId,
       x: 0,
-      z: 2,
+      z: 0,
       vx: 0,
       vz: 0,
-      knockX: 0,
-      knockZ: 0,
-      angle: Math.PI,
-      hp: cls.maxHp,
-      maxHp: cls.maxHp,
-      shield: cls.maxShield,
-      maxShield: cls.maxShield,
-      shieldDelay: 0,
-      level: 1,
-      xp: 0,
-      xpNext: 55,
-      damageMult: 1,
-      weapons: [main, backup],
-      slot: 0,
-      ammo: [main.magSize, backup.magSize],
-      reloadSlot: -1,
-      reloadTimer: 0,
-      reloadDuration: 1,
-      fireTimer: 0,
-      abilityCooldown: 0,
-      abilityTimer: 0,
-      dashTimer: 0,
-      dashX: 0,
-      dashZ: 0,
+      angle: 0,
+      aimAngle: 0,
+      hp: cls.hp,
+      maxHp: cls.hp,
+      shield: cls.shield,
+      maxShield: cls.shield,
+      shieldTimer: 0,
       invuln: 0,
-      guaranteedCrit: 0,
-      rampageTimer: 0,
-      alive: true,
-      hitFlash: 0,
+      xp: 0,
+      level: 1,
+      xpNext: 40,
+      slots: [starter, backup],
+      slotAmmo: [weaponStats(starter).mag, weaponStats(backup).mag],
+      active: 0,
+      ammo: 0,
+      reloadTimer: 0,
+      reloadTotal: 0,
+      fireCd: 0,
+      abilityCd: 0,
+      abilityMax: cls.ability.cooldown,
+      dashTimer: 0,
+      dashMax: 0.18,
+      dashDirX: 0,
+      dashDirZ: 1,
+      dashInvuln: 0,
+      rampage: 0,
+      critReady: false,
       walkPhase: 0,
       moving: false,
+      speedNow: 0,
     };
-    this.input.firing = false;
+    this.player.ammo = this.player.slotAmmo[0];
+    this.setBanner("GET READY", "Scrap-bots inbound — hold the yard", "info", 2.2);
   }
 
-  setInput(next: Partial<InputState>): void {
-    Object.assign(this.input, next);
+  start(): void {
+    if (this.phase !== "prep") return;
+    this.phase = "combat";
+    this.beginWave(1);
+  }
+
+  setInput(patch: Partial<InputState>): void {
+    this.input = { ...this.input, ...patch };
   }
 
   drainEvents(): GameEvent[] {
+    if (this.events.length === 0) return [];
     const out = this.events;
     this.events = [];
     return out;
   }
 
-  step(dt: number): void {
-    if (!this.player.alive) return;
-    this.time += dt;
-
-    if (this.bannerTimer > 0) {
-      this.bannerTimer -= dt;
-      if (this.bannerTimer <= 0) this.banner = null;
-    }
-
-    this.updatePlayer(dt);
-    this.updateTurret(dt);
-    this.updateEnemies(dt);
-    this.updateShots(dt);
-    this.updateDrops(dt);
-    if (this.player.alive) this.updateWaves(dt);
-
-    this.enemies = this.enemies.filter((e) => !e.dead);
+  private emit(e: GameEvent): void {
+    this.events.push(e);
   }
 
-  // ---------------------------------------------------------------- player
+  private setBanner(title: string, sub: string, tone: Banner["tone"], dur: number): void {
+    this.banner = { id: this.bannerSeq++, title, sub, tone };
+    this.bannerT = dur;
+  }
+
+  private activeWeapon(): Weapon {
+    return this.player.slots[this.player.active];
+  }
+
+  private activeStats() {
+    return weaponStats(this.activeWeapon());
+  }
+
+  private beginWave(w: number): void {
+    this.wave = w;
+    const boss = w % BOSS_EVERY === 0;
+    this.intermission = 0;
+    const q: EnemyKind[] = [];
+    if (boss) {
+      q.push("foreman");
+      const adds = 2 + Math.floor(w / BOSS_EVERY);
+      for (let i = 0; i < adds; i++) q.push("scrapper");
+      q.push("gunner");
+      if (w >= 10) q.push("brute");
+    } else {
+      const scrappers = 4 + w;
+      const gunners = w >= 2 ? Math.min(6, 1 + Math.floor(w / 2)) : 0;
+      const brutes = w >= 3 ? Math.min(5, Math.floor(w / 3)) : 0;
+      for (let i = 0; i < scrappers; i++) q.push("scrapper");
+      for (let i = 0; i < gunners; i++) q.push("gunner");
+      for (let i = 0; i < brutes; i++) q.push("brute");
+      shuffle(q, this.rng);
+    }
+    this.queue = q;
+    this.spawnInterval = Math.max(0.34, 1.05 - w * 0.045);
+    this.spawnTimer = 0.3;
+    if (boss) {
+      this.setBanner(`${BOSS_NAME} INCOMING`, `Wave ${w} — big boss energy`, "boss", 2.8);
+    } else {
+      this.setBanner(`WAVE ${w}`, `${q.length} scrap-bots rolling in`, "info", 1.8);
+    }
+    this.emit({ type: "wave", wave: w, boss });
+  }
+
+  private spawnEnemy(kind: EnemyKind): void {
+    const base = ENEMY_BASE[kind];
+    const w = this.wave;
+    const hpScale = kind === "foreman" ? 1 + 0.34 * (w - 1) : 1 + 0.16 * (w - 1);
+    const dmgScale = 1 + 0.08 * (w - 1);
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < 10; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = kind === "foreman" ? 13 + this.rng() * 4 : 14 + this.rng() * (ARENA_RADIUS - 15.5);
+      x = Math.sin(a) * r;
+      z = Math.cos(a) * r;
+      const dx = x - this.player.x;
+      const dz = z - this.player.z;
+      if (dx * dx + dz * dz > 8 * 8) break;
+    }
+    const e: Enemy = {
+      id: this.nextId++,
+      kind,
+      x,
+      z,
+      angle: Math.atan2(this.player.x - x, this.player.z - z),
+      hp: base.hp * hpScale,
+      maxHp: base.hp * hpScale,
+      radius: base.radius,
+      speed: base.speed * (1 + Math.min(0.25, w * 0.012)),
+      damage: base.damage * dmgScale,
+      xp: base.xp,
+      score: base.score,
+      hitFlash: 0,
+      attackCd: kind === "gunner" ? 1.0 + this.rng() * 1.2 : kind === "foreman" ? 1.6 : 0.4,
+      lunge: 0,
+      kx: 0,
+      kz: 0,
+      spawnTimer: base.spawn,
+      spawnMax: base.spawn,
+      walkPhase: this.rng() * 6,
+      moving: false,
+      enraged: false,
+      strafeDir: this.rng() < 0.5 ? -1 : 1,
+      slamTimer: 0,
+      slamMax: 0.95,
+      slamCd: 1.4 + this.rng() * 1.2,
+      slamX: 0,
+      slamZ: 0,
+      slamRadius: kind === "foreman" ? 4.3 : 2.9,
+      burstAngle: this.rng() * Math.PI * 2,
+    };
+    this.enemies.push(e);
+    this.emit({ type: "spawn", x, z, kind });
+  }
+
+  step(dt: number): void {
+    if (this.phase === "dead") return;
+    dt = Math.min(dt, 0.05);
+    this.time += dt;
+    const p = this.player;
+
+    if (this.bannerT > 0) {
+      this.bannerT -= dt;
+      if (this.bannerT <= 0) this.banner = null;
+    }
+
+    // Timers
+    p.invuln = Math.max(0, p.invuln - dt);
+    p.dashInvuln = Math.max(0, p.dashInvuln - dt);
+    p.rampage = Math.max(0, p.rampage - dt);
+    p.invuln = Math.max(p.invuln, 0);
+    if (p.shieldTimer > 0) p.shieldTimer -= dt;
+
+    this.updatePlayer(dt);
+    if (this.phase === "dead") return;
+
+    this.updateShooting(dt);
+    this.updateTurrets(dt);
+    this.updateSpawning(dt);
+    this.updateEnemies(dt);
+    this.updateEnemyShots(dt);
+    this.updateDrops(dt);
+    this.updateWaves(dt);
+  }
 
   private updatePlayer(dt: number): void {
     const p = this.player;
-    const cls = getClass(this.classId);
+    const cls = CLASSES[this.classId];
+    const input = this.input;
 
-    if (p.abilityCooldown > 0) p.abilityCooldown = Math.max(0, p.abilityCooldown - dt);
-    if (p.abilityTimer > 0) p.abilityTimer = Math.max(0, p.abilityTimer - dt);
-    if (p.guaranteedCrit > 0) p.guaranteedCrit = Math.max(0, p.guaranteedCrit - dt);
-    if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
-    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
-    if (p.fireTimer > 0) p.fireTimer = Math.max(0, p.fireTimer - dt);
-    if (p.rampageTimer > 0) {
-      p.rampageTimer = Math.max(0, p.rampageTimer - dt);
-      p.hp = Math.min(p.maxHp, p.hp + 4 * dt);
-    }
-
-    if (p.shieldDelay > 0) p.shieldDelay = Math.max(0, p.shieldDelay - dt);
-    else if (p.shield < p.maxShield) p.shield = Math.min(p.maxShield, p.shield + cls.shieldRegen * dt);
-
-    if (p.reloadSlot >= 0) {
-      p.reloadTimer -= dt;
-      if (p.reloadTimer <= 0) {
-        const slot = p.reloadSlot;
-        p.ammo[slot] = p.weapons[slot].magSize;
-        p.reloadSlot = -1;
-        p.reloadTimer = 0;
-        this.events.push({ type: "reloaded", slot });
-      }
-    }
-
-    // Aim
-    if (this.input.autoAim) {
-      const target = this.nearestEnemy(p.x, p.z, 40);
-      if (target) {
-        this.input.aimX = target.x;
-        this.input.aimZ = target.z;
+    // Aim target
+    let aimX = input.aimX;
+    let aimZ = input.aimZ;
+    if (input.autoAim) {
+      const t = this.nearestEnemy(p.x, p.z, 30);
+      if (t) {
+        aimX = t.x;
+        aimZ = t.z;
       } else {
-        this.input.aimX = p.x + Math.sin(p.angle) * 8;
-        this.input.aimZ = p.z + Math.cos(p.angle) * 8;
+        aimX = p.x + Math.sin(p.angle) * 12;
+        aimZ = p.z + Math.cos(p.angle) * 12;
       }
     }
-    const adx = this.input.aimX - p.x;
-    const adz = this.input.aimZ - p.z;
-    if (Number.isFinite(adx) && Number.isFinite(adz) && Math.hypot(adx, adz) > 0.05) {
-      p.angle = Math.atan2(adx, adz);
+    const adx = aimX - p.x;
+    const adz = aimZ - p.z;
+    if (adx * adx + adz * adz > 0.04) {
+      p.aimAngle = Math.atan2(adx, adz);
     }
+    p.angle = approachAngle(p.angle, p.aimAngle, 1 - Math.exp(-dt * 16));
 
-    // Movement
-    let mx = this.input.moveX;
-    let mz = this.input.moveZ;
-    const mlen = Math.hypot(mx, mz);
-    if (mlen > 1) {
-      mx /= mlen;
-      mz /= mlen;
-    }
+    // Ability cooldown (class passive tick boosts)
+    const tickBoost = cls.ability.id === "turret" ? 1.15 : cls.ability.id === "dash" && p.speedNow > 1.5 ? 1.15 : 1;
+    p.abilityCd = Math.max(0, p.abilityCd - dt * tickBoost);
 
+    // Dash movement
     if (p.dashTimer > 0) {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
-      p.x += p.dashX * 27 * dt;
-      p.z += p.dashZ * 27 * dt;
-      p.vx = p.dashX * 27;
-      p.vz = p.dashZ * 27;
-      p.moving = true;
-      p.walkPhase += 20 * dt;
-      if (p.dashTimer === 0) {
-        p.vx *= 0.35;
-        p.vz *= 0.35;
-      }
+      const dashSpeed = 5.6 / p.dashMax;
+      p.x += p.dashDirX * dashSpeed * dt;
+      p.z += p.dashDirZ * dashSpeed * dt;
+      p.vx = p.dashDirX * cls.moveSpeed;
+      p.vz = p.dashDirZ * cls.moveSpeed;
     } else {
-      const k = 1 - Math.exp(-14 * dt);
-      p.vx += (mx * cls.moveSpeed - p.vx) * k;
-      p.vz += (mz * cls.moveSpeed - p.vz) * k;
-      p.x += (p.vx + p.knockX) * dt;
-      p.z += (p.vz + p.knockZ) * dt;
-      const sp = Math.hypot(p.vx, p.vz);
-      p.moving = sp > 0.6;
-      if (p.moving) p.walkPhase += sp * dt * 1.35;
-    }
-    p.knockX *= Math.exp(-8 * dt);
-    p.knockZ *= Math.exp(-8 * dt);
-
-    const d = Math.hypot(p.x, p.z);
-    const maxR = ARENA_RADIUS - PLAYER_RADIUS;
-    if (d > maxR) {
-      p.x *= maxR / d;
-      p.z *= maxR / d;
+      let mx = input.moveX;
+      let mz = input.moveZ;
+      const mag = Math.hypot(mx, mz);
+      if (mag > 1) {
+        mx /= mag;
+        mz /= mag;
+      }
+      const speed = cls.moveSpeed * (p.rampage > 0 ? 1.08 : 1);
+      const accel = 1 - Math.exp(-dt * 15);
+      p.vx += (mx * speed - p.vx) * accel;
+      p.vz += (mz * speed - p.vz) * accel;
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
     }
 
-    if (this.input.firing) this.tryFire();
+    // Shrink if firing slows? no — keep full speed while firing.
+    const limit = ARENA_RADIUS - PLAYER_RADIUS;
+    const rad = Math.hypot(p.x, p.z);
+    if (rad > limit) {
+      p.x = (p.x / rad) * limit;
+      p.z = (p.z / rad) * limit;
+    }
+
+    p.speedNow = Math.hypot(p.vx, p.vz);
+    p.moving = p.speedNow > 0.6;
+    if (p.moving) p.walkPhase += dt * (5.5 + p.speedNow * 1.05);
+
+    // Shield regen
+    if (p.shieldTimer <= 0 && p.shield < p.maxShield) {
+      const regen = cls.shieldRegen * (cls.ability.id === "aegis" ? 1.2 : 1);
+      p.shield = Math.min(p.maxShield, p.shield + regen * dt);
+    }
   }
 
-  private startReload(): void {
+  private updateShooting(dt: number): void {
     const p = this.player;
-    if (p.reloadSlot >= 0) return;
-    const slot = p.slot;
-    const w = p.weapons[slot];
-    if (p.ammo[slot] >= w.magSize) return;
-    p.reloadSlot = slot;
-    p.reloadDuration = w.reloadTime * (this.classId === "bolt" ? 0.85 : 1);
-    p.reloadTimer = p.reloadDuration;
-    this.events.push({ type: "reload", slot });
-  }
+    const input = this.input;
+    p.fireCd = Math.max(0, p.fireCd - dt);
+    const st = this.activeStats();
 
-  reload(): void {
-    if (this.player.alive) this.startReload();
-  }
-
-  private tryFire(): void {
-    const p = this.player;
-    if (!p.alive || p.fireTimer > 0) return;
-    if (p.reloadSlot >= 0) return;
-    const slot = p.slot;
-    const w = p.weapons[slot];
-    if (p.ammo[slot] <= 0) {
-      this.events.push({ type: "empty" });
-      this.startReload();
+    if (p.reloadTimer > 0) {
+      p.reloadTimer -= dt;
+      if (p.reloadTimer <= 0) {
+        p.reloadTimer = 0;
+        p.reloadTotal = 0;
+        p.ammo = st.mag;
+        p.slotAmmo[p.active] = p.ammo;
+        this.emit({ type: "reloaded" });
+      }
       return;
     }
 
-    p.ammo[slot] -= 1;
-    const rampage = p.rampageTimer > 0;
-    const fireRate = w.fireRate * (rampage ? 1.35 : 1);
-    p.fireTimer = 1 / fireRate;
+    const wantsFire = input.firing && (!input.autoAim || this.hasAutoTargetNow());
+    if (!wantsFire || p.fireCd > 0) return;
+    if (p.ammo <= 0) {
+      this.reload();
+      return;
+    }
+    this.fireWeapon();
+  }
 
-    const guaranteed = p.guaranteedCrit > 0;
-    const critMult = this.classId === "vex" ? 2.1 : 2;
-    const dirX = Math.sin(p.angle);
-    const dirZ = Math.cos(p.angle);
-    const muzzleX = p.x + dirX * 0.95;
-    const muzzleZ = p.z + dirZ * 0.95;
-    const baseDmg = w.damage * p.damageMult * (rampage ? 1.15 : 1);
-    let firstCrit = false;
+  private hasAutoTargetNow(): boolean {
+    if (!this.input.autoAim) return true;
+    return this.nearestEnemy(this.player.x, this.player.z, 30) !== null;
+  }
 
-    for (let i = 0; i < w.pellets; i++) {
-      const spread = w.pellets > 1 ? (this.rng() - 0.5) * 2 * w.spread : (this.rng() + this.rng() - 1) * w.spread;
-      const a = p.angle + spread;
-      const dx = Math.sin(a);
-      const dz = Math.cos(a);
-      const rayWall = this.rayToWall(p.x, p.z, dx, dz);
-      const range = Math.min(w.range, rayWall);
+  private fireWeapon(): void {
+    const p = this.player;
+    const cls = CLASSES[this.classId];
+    const w = this.activeWeapon();
+    const st = this.activeStats();
+    const over = p.rampage > 0;
+    const fireRate = st.fireRate * cls.fireRateMult * (over ? 1.5 : 1);
+    p.fireCd = 1 / fireRate;
+    p.ammo -= 1;
+    p.slotAmmo[p.active] = p.ammo;
 
-      const hits: { enemy: Enemy; t: number }[] = [];
-      for (const e of this.enemies) {
-        if (e.dead || e.spawnTimer > 0) continue;
-        const rx = e.x - p.x;
-        const rz = e.z - p.z;
-        const t = rx * dx + rz * dz;
-        if (t < -e.radius || t > range + e.radius) continue;
-        const tc = clamp(t, 0, range);
-        const cx = rx - dx * tc;
-        const cz = rz - dz * tc;
-        const perp = Math.hypot(cx, cz);
-        if (perp > e.radius + 0.18) continue;
-        const entry = Math.max(0, t - Math.sqrt(Math.max(0, e.radius * e.radius - perp * perp)));
-        hits.push({ enemy: e, t: entry });
-      }
-      hits.sort((a2, b2) => a2.t - b2.t);
-      const maxHits = 1 + w.pierce;
-      const chosen = hits.slice(0, maxHits);
+    const guaranteed = p.critReady;
+    p.critReady = false;
+    const critChance = st.critChance + cls.critChance + (this.input.autoAim ? 0.1 : 0);
+    let anyCrit = false;
 
-      let endT = range;
-      if (hits.length > 0) endT = Math.min(range, hits[0].t + 0.35);
-      let impactX = p.x + dx * endT;
-      let impactZ = p.z + dz * endT;
-
-      for (let h = 0; h < chosen.length; h++) {
-        const { enemy, t } = chosen[h];
-        const crit = guaranteed || this.rng() < w.critChance;
-        if (h === 0) firstCrit = crit;
-        const dmg = baseDmg * (crit ? critMult : 1);
-        this.damageEnemy(enemy, dmg, crit, dx, dz, 0.55);
-        if (h === chosen.length - 1) {
-          impactX = p.x + dx * Math.min(range, t);
-          impactZ = p.z + dz * Math.min(range, t);
-        }
-      }
-
-      this.events.push({
-        type: "shot",
-        fromX: muzzleX,
-        fromZ: muzzleZ,
-        toX: impactX,
-        toZ: impactZ,
-        crit: firstCrit,
-        rarity: w.rarity,
-        archetype: w.archetype,
-      });
-      firstCrit = false;
-
-      if (w.aoe > 0) {
-        const bx = p.x + dx * endT;
-        const bz = p.z + dz * endT;
-        const blastDmg = baseDmg * 0.65;
-        for (const e of this.enemies) {
-          if (e.dead || e.spawnTimer > 0) continue;
-          if (chosen.some((c) => c.enemy === e)) continue;
-          const dd = Math.hypot(e.x - bx, e.z - bz);
-          if (dd <= w.aoe + e.radius) {
-            this.damageEnemy(e, blastDmg, false, (e.x - bx) / (dd || 1), (e.z - bz) / (dd || 1), 0.8);
-          }
-        }
-        this.events.push({ type: "explosion", x: bx, z: bz, radius: w.aoe, color: "#f5a524" });
-      }
+    for (let i = 0; i < st.pellets; i++) {
+      const ang = p.aimAngle + (this.rng() - 0.5) * 2 * st.spread;
+      const crit = guaranteed || this.rng() < critChance;
+      if (crit) anyCrit = true;
+      this.resolveHitscan(p.x, p.z, ang, st.range, st.damage, crit, st.critMult, st.pierce, st.blastRadius, w.archetype, true);
     }
 
-    if (p.ammo[slot] <= 0) this.startReload();
+    this.emit({
+      type: "shot",
+      x: p.x,
+      z: p.z,
+      angle: p.aimAngle,
+      archetype: w.archetype,
+      rarity: w.rarity,
+      crit: anyCrit,
+      pellets: st.pellets,
+      spread: st.spread,
+      range: st.range,
+      turret: false,
+    });
+
+    if (p.ammo <= 0) this.reload();
   }
 
-  private rayToWall(ox: number, oz: number, dx: number, dz: number): number {
-    const b = ox * dx + oz * dz;
-    const c = ox * ox + oz * oz - ARENA_RADIUS * ARENA_RADIUS;
-    const disc = b * b - c;
-    if (disc < 0) return 0;
-    return Math.max(0, -b + Math.sqrt(disc));
+  private resolveHitscan(
+    ox: number,
+    oz: number,
+    angle: number,
+    range: number,
+    baseDamage: number,
+    crit: boolean,
+    critMult: number,
+    pierce: number,
+    blastRadius: number,
+    archetype: ArchetypeId,
+    fromPlayer: boolean,
+  ): void {
+    const p = this.player;
+    const cls = CLASSES[this.classId];
+    const dx = Math.sin(angle);
+    const dz = Math.cos(angle);
+    const hits: { e: Enemy; t: number }[] = [];
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const ex = e.x - ox;
+      const ez = e.z - oz;
+      const t = ex * dx + ez * dz;
+      if (t < 0 || t > range) continue;
+      const perp = Math.abs(ex * dz - ez * dx);
+      if (perp <= e.radius + 0.35) hits.push({ e, t });
+    }
+    hits.sort((a, b) => a.t - b.t);
+
+    const over = fromPlayer && p.rampage > 0;
+    let dmg = baseDamage;
+    if (fromPlayer) dmg *= cls.damageMult * (1 + 0.04 * (p.level - 1)) * (over ? 1.25 : 1);
+    if (crit) dmg *= critMult;
+
+    const knock = archetype === "scattergun" ? 5 : archetype === "thumper" ? 4 : archetype === "longrifle" ? 3.2 : 1.4;
+    const maxHits = 1 + pierce;
+    let blastX = ox + dx * range;
+    let blastZ = oz + dz * range;
+    let landed = false;
+
+    for (let i = 0; i < hits.length && i < maxHits; i++) {
+      const { e } = hits[i];
+      if (!landed) {
+        blastX = e.x;
+        blastZ = e.z;
+        landed = true;
+      }
+      this.damageEnemy(e, dmg, dx, dz, knock);
+    }
+
+    if (blastRadius > 0) {
+      const center = landed ? { x: blastX, z: blastZ } : { x: ox + dx * range * 0.72, z: oz + dz * range * 0.72 };
+      const blastBase = fromPlayer ? baseDamage * cls.damageMult * (1 + 0.04 * (p.level - 1)) * (over ? 1.2 : 1) : baseDamage;
+      for (const e of [...this.enemies]) {
+        if (e.hp <= 0) continue;
+        const ddx = e.x - center.x;
+        const ddz = e.z - center.z;
+        const dist = Math.hypot(ddx, ddz);
+        if (dist <= blastRadius + e.radius * 0.5) {
+          const falloff = clamp(1 - dist / (blastRadius + 2.5), 0.45, 1);
+          const inv = dist > 0.01 ? 1 / dist : 0;
+          this.damageEnemy(e, blastBase * 0.7 * falloff, ddx * inv, ddz * inv, 4);
+        }
+      }
+      this.emit({ type: "explosion", x: center.x, z: center.z, radius: blastRadius });
+    }
   }
 
-  private damageEnemy(e: Enemy, amount: number, crit: boolean, dirX: number, dirZ: number, knock: number): void {
-    if (e.dead) return;
-    e.hp -= amount;
-    e.hitFlash = 0.16;
-    e.kx += dirX * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
-    e.kz += dirZ * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
-    this.events.push({ type: "hit", x: e.x, z: e.z, crit, damage: amount, kind: e.kind });
-    if (e.hp <= 0) this.killEnemy(e);
+  private damageEnemy(e: Enemy, dmg: number, dirX: number, dirZ: number, knock: number): void {
+    if (e.hp <= 0) return;
+    e.hp -= dmg;
+    e.hitFlash = 1;
+    const mass = e.kind === "foreman" ? 6 : e.kind === "brute" ? 3 : 1;
+    e.kx += (dirX * knock) / mass;
+    e.kz += (dirZ * knock) / mass;
+    if (e.hp <= 0) {
+      this.killEnemy(e);
+    }
   }
 
   private killEnemy(e: Enemy): void {
-    if (e.dead) return;
-    e.dead = true;
+    const idx = this.enemies.indexOf(e);
+    if (idx === -1) return;
+    this.enemies.splice(idx, 1);
+    const gain = Math.round(e.score * (1 + 0.1 * (this.wave - 1)));
+    this.score += gain;
     this.kills += 1;
-    this.score += Math.round(e.score * (1 + (this.wave - 1) * 0.08));
-    this.addXp(Math.round(e.xp * (1 + this.wave * 0.05)));
-    this.events.push({ type: "kill", x: e.x, z: e.z, kind: e.kind, boss: e.kind === "foreman" });
-    this.rollDrops(e);
-    if (e.kind === "foreman") {
-      const bonus = 300 * this.wave;
-      this.score += bonus;
-      this.showBanner("FOREMAN DOWN", `+${bonus} scrap points`, "good", 2.6);
-    }
-  }
+    this.emit({ type: "kill", x: e.x, z: e.z, kind: e.kind, score: gain });
 
-  private addXp(amount: number): void {
+    // XP / levels
     const p = this.player;
-    p.xp += amount;
+    p.xp += e.xp;
     while (p.xp >= p.xpNext) {
       p.xp -= p.xpNext;
       p.level += 1;
-      p.xpNext = Math.round(p.xpNext * 1.32 + 14);
-      p.damageMult += 0.07;
-      p.maxHp += 6;
-      p.hp = Math.min(p.maxHp, p.hp + 14);
-      p.shield = Math.min(p.maxShield, p.shield + 20);
-      this.events.push({ type: "levelUp", level: p.level, x: p.x, z: p.z });
+      p.xpNext = 40 + (p.level - 1) * 40;
+      p.maxHp += 12;
+      p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.15);
+      this.emit({ type: "levelUp", level: p.level });
+    }
+
+    // Drops
+    const r = this.rng();
+    if (e.kind === "foreman") {
+      this.addDrop("weapon", e.x + 1.2, e.z, { minRarity: "epic" });
+      this.addDrop("weapon", e.x - 1.4, e.z + 0.8);
+      this.addDrop("health", e.x, e.z - 1.3);
+      this.addDrop("shield", e.x + 0.3, e.z + 1.6);
+    } else if (e.kind === "brute") {
+      if (r < 0.34) this.addDrop("weapon", e.x, e.z);
+      else if (r < 0.52) this.addDrop("health", e.x, e.z);
+      else if (r < 0.62) this.addDrop("shield", e.x, e.z);
+    } else {
+      if (r < 0.13) this.addDrop("weapon", e.x, e.z, { minRarity: this.wave >= 4 ? "uncommon" : undefined });
+      else if (r < 0.24) this.addDrop("health", e.x, e.z);
+      else if (r < 0.31) this.addDrop("shield", e.x, e.z);
     }
   }
 
-  private hurtPlayer(amount: number, fromX: number, fromZ: number, knock = 8): void {
-    const p = this.player;
-    if (!p.alive || p.invuln > 0 || amount <= 0) return;
-    const cls = getClass(this.classId);
-    let dmg = amount * (p.rampageTimer > 0 ? 0.65 : 1);
-    p.shieldDelay = cls.shieldDelay;
-    p.hitFlash = 0.24;
-    p.invuln = Math.max(p.invuln, 0.3);
+  private addDrop(kind: DropKind, x: number, z: number, opts?: { minRarity?: RarityId }): void {
+    const lim = ARENA_RADIUS - 1.6;
+    const rad = Math.hypot(x, z);
+    if (rad > lim) {
+      x = (x / rad) * lim;
+      z = (z / rad) * lim;
+    }
+    if (this.drops.length >= MAX_DROPS) {
+      // Prefer clearing the oldest non-weapon drop first
+      const i = this.drops.findIndex((d) => d.kind !== "weapon");
+      this.drops.splice(i === -1 ? 0 : i, 1);
+    }
+    const drop: Drop = {
+      id: this.nextId++,
+      kind,
+      x,
+      z,
+      age: 0,
+      amount: kind === "health" ? 28 : kind === "shield" ? 35 : 0,
+    };
+    if (kind === "weapon") {
+      drop.weapon = rollWeapon(this.wave, `w${this.nextId++}`, this.rng, {
+        minRarity: opts?.minRarity,
+        rarity: opts?.minRarity && this.rng() < 0.22 ? "legendary" : undefined,
+      });
+    }
+    this.drops.push(drop);
+  }
 
-    const hadShield = p.shield > 0;
-    let shieldOnly = false;
-    if (hadShield) {
+  private updateSpawning(dt: number): void {
+    if (this.phase !== "combat") return;
+    if (this.queue.length === 0) return;
+    this.spawnTimer -= dt;
+    if (this.spawnTimer > 0) return;
+    if (this.enemies.length >= MAX_ALIVE) {
+      this.spawnTimer = 0.25;
+      return;
+    }
+    const kind = this.queue.shift()!;
+    this.spawnEnemy(kind);
+    this.spawnTimer = kind === "foreman" ? 1.2 : this.spawnInterval;
+  }
+
+  private updateEnemies(dt: number): void {
+    const p = this.player;
+
+    for (const e of this.enemies) {
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 4);
+      if (e.spawnTimer > 0) {
+        e.spawnTimer = Math.max(0, e.spawnTimer - dt);
+        continue;
+      }
+      e.attackCd = Math.max(0, e.attackCd - dt);
+      e.lunge = Math.max(0, e.lunge - dt);
+      e.slamCd = Math.max(0, e.slamCd - dt);
+
+      const dx = p.x - e.x;
+      const dz = p.z - e.z;
+      const dist = Math.hypot(dx, dz) || 0.0001;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      let vx = 0;
+      let vz = 0;
+      let faceX = nx;
+      let faceZ = nz;
+
+      // Knockback
+      e.x += e.kx * dt;
+      e.z += e.kz * dt;
+      const decay = Math.exp(-dt * 9);
+      e.kx *= decay;
+      e.kz *= decay;
+
+      if (e.slamTimer > 0) {
+        e.slamTimer -= dt;
+        if (e.slamTimer <= 0) {
+          e.slamTimer = 0;
+          this.resolveSlam(e);
+          if (this.phase === "dead") return;
+        }
+      } else if (e.kind === "scrapper") {
+        const move = e.lunge > 0 ? e.speed * 1.85 : e.speed;
+        if (dist > e.radius + PLAYER_RADIUS + 0.15) {
+          vx = nx * move;
+          vz = nz * move;
+        }
+        if (dist <= e.radius + PLAYER_RADIUS + 0.35 && e.attackCd <= 0) {
+          e.attackCd = 0.9;
+          e.lunge = 0.22;
+          this.hitPlayer(e.damage, e.x, e.z, 2.2);
+          if (this.phase === "dead") return;
+        }
+      } else if (e.kind === "gunner") {
+        if (dist < 8.5) {
+          vx = -nx * e.speed;
+          vz = -nz * e.speed;
+        } else if (dist > 13) {
+          vx = nx * e.speed;
+          vz = nz * e.speed;
+        } else {
+          vx = -nz * e.speed * 0.55 * e.strafeDir;
+          vz = nx * e.speed * 0.55 * e.strafeDir;
+        }
+        if (e.attackCd <= 0 && dist < 24) {
+          e.attackCd = Math.max(1.25, 2.5 - this.wave * 0.07) + this.rng() * 0.3;
+          this.fireEnemyShot(e, nx, nz, 0);
+          if (this.wave >= 6) {
+            this.fireEnemyShot(e, nx, nz, 0.2);
+            this.fireEnemyShot(e, nx, nz, -0.2);
+          }
+        }
+      } else if (e.kind === "brute") {
+        if (e.slamCd <= 0 && dist < 5.4) {
+          e.slamTimer = e.slamMax;
+          e.slamCd = 3.1;
+          e.slamX = p.x;
+          e.slamZ = p.z;
+        } else if (dist > e.radius + PLAYER_RADIUS + 0.3) {
+          vx = nx * e.speed;
+          vz = nz * e.speed;
+        }
+        if (dist <= e.radius + PLAYER_RADIUS + 0.35 && e.attackCd <= 0) {
+          e.attackCd = 1.0;
+          this.hitPlayer(e.damage, e.x, e.z, 3.2);
+          if (this.phase === "dead") return;
+        }
+      } else {
+        // Foreman boss
+        if (!e.enraged && e.hp / e.maxHp <= 0.35) {
+          e.enraged = true;
+          e.speed *= 1.32;
+          e.attackCd = Math.min(e.attackCd, 0.8);
+          this.emit({ type: "bossEnrage", x: e.x, z: e.z });
+          this.setBanner(`${BOSS_NAME} ENRAGED`, "He is NOT happy", "boss", 2.2);
+        }
+        const burstEvery = e.enraged ? 2.2 : 3.0;
+        if (e.slamCd <= 0 && dist < 7.5) {
+          e.slamTimer = e.slamMax;
+          e.slamCd = e.enraged ? 3.4 : 4.6;
+          e.slamX = p.x;
+          e.slamZ = p.z;
+        } else if (dist > e.radius + PLAYER_RADIUS + 0.4) {
+          vx = nx * e.speed;
+          vz = nz * e.speed;
+        }
+        if (e.attackCd <= 0) {
+          e.attackCd = burstEvery;
+          e.burstAngle += 0.37;
+          const n = e.enraged ? 16 : 12;
+          for (let i = 0; i < n; i++) {
+            const a = e.burstAngle + (i / n) * Math.PI * 2;
+            this.fireEnemyShot(e, Math.sin(a), Math.cos(a), 0, 9.5, 0.8);
+          }
+        }
+        if (dist <= e.radius + PLAYER_RADIUS + 0.3 && e.lunge <= 0) {
+          e.lunge = 0.7;
+          this.hitPlayer(e.damage, e.x, e.z, 4.5);
+          if (this.phase === "dead") return;
+        }
+      }
+
+      // Move
+      const slow = e.slamTimer > 0 ? 0.12 : 1;
+      e.x += vx * dt * slow;
+      e.z += vz * dt * slow;
+      e.moving = Math.hypot(vx, vz) > 0.4;
+      if (e.moving) e.walkPhase += dt * (4 + e.speed * 1.1);
+      e.angle = approachAngle(e.angle, Math.atan2(faceX, faceZ), 1 - Math.exp(-dt * 8));
+
+      // Keep inside arena
+      const er = Math.hypot(e.x, e.z);
+      const elim = ARENA_RADIUS - e.radius - 0.2;
+      if (er > elim) {
+        e.x = (e.x / er) * elim;
+        e.z = (e.z / er) * elim;
+      }
+    }
+
+    // Soft separation between enemies
+    for (let i = 0; i < this.enemies.length; i++) {
+      const a = this.enemies[i];
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const b = this.enemies[j];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const min = a.radius + b.radius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 0.0001 && d2 < min * min) {
+          const d = Math.sqrt(d2);
+          const push = ((min - d) / d) * 0.5;
+          const am = a.kind === "foreman" ? 0.15 : 1;
+          const bm = b.kind === "foreman" ? 0.15 : 1;
+          a.x -= dx * push * am;
+          a.z -= dz * push * am;
+          b.x += dx * push * bm;
+          b.z += dz * push * bm;
+        }
+      }
+    }
+
+    // Separation from player keeps melee readable
+    for (const e of this.enemies) {
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const min = e.radius + PLAYER_RADIUS;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 0.0001 && d2 < min * min) {
+        const d = Math.sqrt(d2);
+        const push = min - d;
+        e.x += (dx / d) * push;
+        e.z += (dz / d) * push;
+      }
+    }
+  }
+
+  private fireEnemyShot(
+    e: Enemy,
+    nx: number,
+    nz: number,
+    angleJitter: number,
+    speed = 11,
+    dmgMult = 1,
+  ): void {
+    if (this.enemyShots.length >= MAX_SHOTS) return;
+    const p = this.player;
+    const dx = p.x - e.x;
+    const dz = p.z - e.z;
+    const d = Math.hypot(dx, dz) || 1;
+    let ax = dx / d;
+    let az = dz / d;
+    if (angleJitter !== 0) {
+      const a = Math.atan2(ax, az) + angleJitter;
+      ax = Math.sin(a);
+      az = Math.cos(a);
+    } else {
+      // slight inaccuracy
+      const a = Math.atan2(ax, az) + (this.rng() - 0.5) * 0.1;
+      ax = Math.sin(a);
+      az = Math.cos(a);
+    }
+    const sx = e.x + ax * (e.radius + 0.3);
+    const sz = e.z + az * (e.radius + 0.3);
+    this.enemyShots.push({
+      id: this.nextId++,
+      x: sx,
+      z: sz,
+      vx: ax * speed,
+      vz: az * speed,
+      life: 3.2,
+      damage: e.damage * 0.7 * dmgMult,
+      radius: e.kind === "foreman" ? 0.42 : 0.32,
+      kind: e.kind,
+    });
+    this.emit({ type: "enemyShot", x: sx, z: sz, kind: e.kind });
+  }
+
+  private resolveSlam(e: Enemy): void {
+    const p = this.player;
+    const d = Math.hypot(p.x - e.slamX, p.z - e.slamZ);
+    this.emit({ type: "slam", x: e.slamX, z: e.slamZ, radius: e.slamRadius });
+    if (d <= e.slamRadius + PLAYER_RADIUS * 0.4) {
+      this.hitPlayer(e.damage * 1.45, e.slamX, e.slamZ, 7.5);
+    }
+  }
+
+  private updateEnemyShots(dt: number): void {
+    const p = this.player;
+    for (let i = this.enemyShots.length - 1; i >= 0; i--) {
+      const s = this.enemyShots[i];
+      s.x += s.vx * dt;
+      s.z += s.vz * dt;
+      s.life -= dt;
+      const d = Math.hypot(p.x - s.x, p.z - s.z);
+      if (d <= PLAYER_RADIUS + s.radius) {
+        this.enemyShots.splice(i, 1);
+        this.hitPlayer(s.damage, s.x - s.vx * 0.1, s.z - s.vz * 0.1, 1.8);
+        if (this.phase === "dead") return;
+        continue;
+      }
+      if (s.life <= 0 || Math.hypot(s.x, s.z) > ARENA_RADIUS + 1.5) {
+        this.enemyShots.splice(i, 1);
+      }
+    }
+  }
+
+  private hitPlayer(amount: number, fromX: number, fromZ: number, knock: number): void {
+    const p = this.player;
+    if (this.phase === "dead") return;
+    if (p.invuln > 0 || p.dashInvuln > 0) return;
+    const cls = CLASSES[this.classId];
+    const resist = clamp(cls.damageResist + (p.rampage > 0 ? 0.25 : 0), 0, 0.75);
+    let dmg = amount * (1 - resist);
+    if (p.shield > 0) {
       const absorbed = Math.min(p.shield, dmg);
       p.shield -= absorbed;
       dmg -= absorbed;
       if (p.shield <= 0.001) {
         p.shield = 0;
-        this.events.push({ type: "shieldBreak", x: p.x, z: p.z });
-      } else {
-        shieldOnly = dmg <= 0.001;
+        this.emit({ type: "shieldBreak", x: p.x, z: p.z });
       }
     }
-    if (dmg > 0.01) p.hp -= dmg;
+    p.shieldTimer = cls.shieldDelay;
+    p.invuln = 0.22;
 
+    // Knockback away from source
     const dx = p.x - fromX;
     const dz = p.z - fromZ;
-    const len = Math.hypot(dx, dz) || 1;
-    p.knockX += (dx / len) * knock;
-    p.knockZ += (dz / len) * knock;
+    const d = Math.hypot(dx, dz) || 1;
+    p.vx += (dx / d) * knock * 4;
+    p.vz += (dz / d) * knock * 4;
 
-    this.events.push({ type: "hurt", amount: amount, shield: shieldOnly, x: p.x, z: p.z });
-    if (p.hp <= 0) this.die();
+    if (dmg > 0.5) {
+      p.hp -= dmg;
+      if (p.hp <= 0) {
+        p.hp = 0;
+        this.phase = "dead";
+        this.emit({ type: "hurt", amount: dmg, x: p.x, z: p.z, fatal: true });
+        this.emit({ type: "death", x: p.x, z: p.z });
+        return;
+      }
+    }
+    this.emit({ type: "hurt", amount: amount * (1 - resist), x: p.x, z: p.z, fatal: false });
   }
 
-  private die(): void {
+  private updateDrops(dt: number): void {
     const p = this.player;
-    p.hp = 0;
-    p.alive = false;
-    p.shield = 0;
-    this.turret = null;
-    this.input.firing = false;
-    this.events.push({ type: "death", x: p.x, z: p.z });
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.age += dt;
+      if (d.age > 45) {
+        this.drops.splice(i, 1);
+        continue;
+      }
+      if (d.kind === "weapon" || d.age < 0.3) continue;
+      const dist = Math.hypot(p.x - d.x, p.z - d.z);
+      if (dist > 1.7) continue;
+      if (d.kind === "health") {
+        if (p.hp >= p.maxHp) continue;
+        p.hp = Math.min(p.maxHp, p.hp + d.amount);
+        this.drops.splice(i, 1);
+        this.emit({ type: "pickup", x: d.x, z: d.z, kind: "health" });
+      } else if (d.kind === "shield") {
+        if (p.shield >= p.maxShield) continue;
+        p.shield = Math.min(p.maxShield, p.shield + d.amount);
+        this.drops.splice(i, 1);
+        this.emit({ type: "pickup", x: d.x, z: d.z, kind: "shield" });
+      }
+    }
   }
 
-  // --------------------------------------------------------------- ability
+  private updateTurrets(dt: number): void {
+    const p = this.player;
+    const cls = CLASSES[this.classId];
+    for (let i = this.turrets.length - 1; i >= 0; i--) {
+      const t = this.turrets[i];
+      t.life -= dt;
+      if (t.life <= 0) {
+        this.turrets.splice(i, 1);
+        continue;
+      }
+      t.cd -= dt;
+      const target = this.nearestEnemy(t.x, t.z, 22);
+      if (target) {
+        const want = Math.atan2(target.x - t.x, target.z - t.z);
+        t.angle = approachAngle(t.angle, want, 1 - Math.exp(-dt * 14));
+        if (t.cd <= 0) {
+          t.cd = 0.24;
+          const base = 15;
+          const crit = this.rng() < 0.12;
+          this.resolveHitscan(t.x, t.z, t.angle, 24, base, crit, 1.8, 0, 0.9, "sidearm", true);
+          this.emit({
+            type: "shot",
+            x: t.x,
+            z: t.z,
+            angle: t.angle,
+            archetype: "sidearm",
+            rarity: "rare",
+            crit,
+            pellets: 1,
+            spread: 0.02,
+            range: 24,
+            turret: true,
+          });
+        }
+      } else {
+        t.angle += dt * 0.8;
+      }
+    }
+  }
+
+  private updateWaves(dt: number): void {
+    if (this.phase === "intermission") {
+      this.intermission -= dt;
+      if (this.intermission <= 0) {
+        this.intermission = 0;
+        this.phase = "combat";
+        this.beginWave(this.wave + 1);
+      }
+      return;
+    }
+    if (this.phase === "combat" && this.queue.length === 0 && this.enemies.length === 0) {
+      const bonus = 40 + this.wave * 15;
+      this.score += bonus;
+      this.phase = "intermission";
+      this.intermission = 3.1;
+      this.emit({ type: "waveClear", wave: this.wave, bonus });
+      this.setBanner(`WAVE ${this.wave} CLEAR`, `+${bonus} scrap bonus`, "good", 2.0);
+    }
+  }
+
+  // ---- Player actions ----
+
+  reload(): void {
+    const p = this.player;
+    if (this.phase === "dead") return;
+    const st = this.activeStats();
+    if (p.reloadTimer > 0 || p.ammo >= st.mag) return;
+    p.reloadTimer = st.reload;
+    p.reloadTotal = st.reload;
+    this.emit({ type: "reload" });
+  }
+
+  swapWeapon(): void {
+    this.selectSlot(this.player.active === 0 ? 1 : 0);
+  }
+
+  selectSlot(i: number): void {
+    const p = this.player;
+    if (this.phase === "dead" || (i !== 0 && i !== 1) || i === p.active) return;
+    p.slotAmmo[p.active] = p.ammo;
+    p.active = i;
+    p.ammo = p.slotAmmo[i];
+    p.reloadTimer = 0;
+    p.reloadTotal = 0;
+    p.fireCd = Math.max(p.fireCd, 0.22);
+    this.emit({ type: "swap" });
+  }
 
   useAbility(): void {
     const p = this.player;
-    if (!p.alive || p.abilityCooldown > 0) return;
-    const cls = getClass(this.classId);
-    p.abilityCooldown = cls.ability.cooldown;
-    this.events.push({ type: "ability", classId: this.classId, x: p.x, z: p.z });
-
-    switch (cls.ability.id) {
-      case "turret": {
-        const tx = clamp(p.x + Math.sin(p.angle) * 1.5, -ARENA_RADIUS + 1, ARENA_RADIUS - 1);
-        const tz = clamp(p.z + Math.cos(p.angle) * 1.5, -ARENA_RADIUS + 1, ARENA_RADIUS - 1);
-        this.turret = { x: tx, z: tz, angle: p.angle, time: cls.ability.duration, maxTime: cls.ability.duration, fireTimer: 0.2, recoil: 0 };
-        p.abilityTimer = cls.ability.duration;
-        break;
-      }
-      case "dash": {
-        let dx = this.input.moveX;
-        let dz = this.input.moveZ;
-        if (Math.hypot(dx, dz) < 0.2) {
-          dx = Math.sin(p.angle);
-          dz = Math.cos(p.angle);
-        }
-        const len = Math.hypot(dx, dz) || 1;
-        p.dashX = dx / len;
-        p.dashZ = dz / len;
-        p.dashTimer = cls.ability.duration;
-        p.invuln = Math.max(p.invuln, 0.36);
-        p.guaranteedCrit = 2.2;
-        p.abilityTimer = cls.ability.duration;
-        break;
-      }
-      case "rampage": {
-        p.rampageTimer = cls.ability.duration;
-        p.abilityTimer = cls.ability.duration;
-        break;
-      }
-      case "aegis": {
-        p.shield = p.maxShield;
-        p.shieldDelay = 0.25;
-        const radius = 7;
-        const dmg = 45 + p.level * 12;
-        const x = p.x;
-        const z = p.z;
-        for (const e of this.enemies) {
-          if (e.dead || e.spawnTimer > 0) continue;
-          const dd = Math.hypot(e.x - x, e.z - z);
-          if (dd <= radius + e.radius) {
-            const nx = (e.x - x) / (dd || 1);
-            const nz = (e.z - z) / (dd || 1);
-            e.kx += nx * (e.kind === "foreman" ? 6 : 20);
-            e.kz += nz * (e.kind === "foreman" ? 6 : 20);
-            this.damageEnemy(e, dmg, true, nx, nz, 0);
-          }
-        }
-        p.abilityTimer = 0;
-        this.events.push({ type: "explosion", x, z, radius, color: "#6c5ce7" });
-        break;
-      }
-    }
-
-    if (cls.ability.id === "rampage") {
-      this.events.push({ type: "explosion", x: p.x, z: p.z, radius: 2.2, color: "#f5a524" });
-    }
-  }
-
-  private updateTurret(dt: number): void {
-    const t = this.turret;
-    if (!t) return;
-    t.time -= dt;
-    t.fireTimer -= dt;
-    if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 8);
-    const target = this.nearestEnemy(t.x, t.z, 18);
-    if (target) {
-      t.angle = Math.atan2(target.x - t.x, target.z - t.z);
-      if (t.fireTimer <= 0) {
-        t.fireTimer = 0.26;
-        t.recoil = 1;
-        const dmg = 20 + this.player.level * 4;
-        const dx = target.x - t.x;
-        const dz = target.z - t.z;
-        const len = Math.hypot(dx, dz) || 1;
-        this.damageEnemy(target, dmg, false, dx / len, dz / len, 0.15);
-        this.events.push({
-          type: "shot",
-          fromX: t.x,
-          fromZ: t.z,
-          toX: target.x,
-          toZ: target.z,
-          crit: false,
-          rarity: "uncommon",
-          archetype: "repeater",
-          turret: true,
-        });
-      }
-    }
-    if (t.time <= 0) this.turret = null;
-  }
-
-  // --------------------------------------------------------------- enemies
-
-  private updateEnemies(dt: number): void {
-    const p = this.player;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
-      if (e.lunge > 0) e.lunge = Math.max(0, e.lunge - dt);
-      if (e.spawnTimer > 0) {
-        e.spawnTimer = Math.max(0, e.spawnTimer - dt);
-        continue;
-      }
-
-      const dx = p.x - e.x;
-      const dz = p.z - e.z;
-      const dist = Math.hypot(dx, dz) || 0.001;
-      const nx = dx / dist;
-      const nz = dz / dist;
-      e.angle = Math.atan2(dx, dz);
-      if (e.attackTimer > 0) e.attackTimer -= dt;
-      if (e.fireTimer > 0) e.fireTimer -= dt;
-
-      let tvx = 0;
-      let tvz = 0;
-      const speed = e.speed * (e.kind === "foreman" && e.enraged ? 1.3 : 1);
-
-      if (e.telegraph) {
-        e.telegraph.timer -= dt;
-        if (e.telegraph.timer <= 0) {
-          this.fireSlam(e);
-          e.telegraph = null;
-        }
-      } else {
-        switch (e.kind) {
-          case "scrapper": {
-            if (dist > e.radius + PLAYER_RADIUS + 0.4) {
-              tvx = nx * speed;
-              tvz = nz * speed;
-            } else if (e.attackTimer <= 0) {
-              this.hurtPlayer(e.damage, e.x, e.z, 7);
-              e.attackTimer = 0.85;
-              e.lunge = 0.2;
-            }
-            break;
-          }
-          case "gunner": {
-            const desired = 8.5;
-            if (dist > desired + 1.2) {
-              tvx = nx * speed;
-              tvz = nz * speed;
-            } else if (dist < desired - 1.8) {
-              tvx = -nx * speed;
-              tvz = -nz * speed;
-            }
-            e.strafeTimer -= dt;
-            if (e.strafeTimer <= 0) {
-              e.strafe = this.rng() < 0.5 ? -1 : 1;
-              e.strafeTimer = 1.4 + this.rng() * 1.6;
-            }
-            tvx += -nz * e.strafe * speed * 0.65;
-            tvz += nx * e.strafe * speed * 0.65;
-            if (dist < 18 && e.fireTimer <= 0) {
-              this.spawnShot(e.x, e.z, nx, nz, 10.5, e.damage, "gunner");
-              e.fireTimer = Math.max(1.05, 1.9 - this.wave * 0.035);
-            }
-            break;
-          }
-          case "brute": {
-            if (dist > 3.2) {
-              tvx = nx * speed;
-              tvz = nz * speed;
-            } else if (e.attackTimer <= 0) {
-              e.telegraph = { timer: 1.0, duration: 1.0, radius: 3.0, x: e.x, z: e.z };
-              e.attackTimer = 1.5;
-            }
-            break;
-          }
-          case "foreman": {
-            if (!e.enraged && e.hp < e.maxHp * 0.5) {
-              e.enraged = true;
-              this.showBanner("FOREMAN ENRAGED", "Keep moving!", "boss", 2.0);
-              this.events.push({ type: "bossEnrage", x: e.x, z: e.z });
-            }
-            if (dist > 3.4) {
-              tvx = nx * speed;
-              tvz = nz * speed;
-            }
-            e.patternTimer -= dt;
-            if (e.patternTimer <= 0) {
-              this.bossPattern(e);
-              e.patternTimer = e.enraged ? 1.55 : 2.25;
-            }
-            break;
-          }
-        }
-      }
-
-      const k = 1 - Math.exp(-10 * dt);
-      e.vx += (tvx - e.vx) * k;
-      e.vz += (tvz - e.vz) * k;
-      e.x += (e.vx + e.kx) * dt;
-      e.z += (e.vz + e.kz) * dt;
-      e.kx *= Math.exp(-9 * dt);
-      e.kz *= Math.exp(-9 * dt);
-
-      const d = Math.hypot(e.x, e.z);
-      const maxR = ARENA_RADIUS - e.radius - 0.2;
-      if (d > maxR) {
-        e.x *= maxR / d;
-        e.z *= maxR / d;
-      }
-    }
-
-    // Soft separation so the crowd does not stack into one blob.
-    for (let i = 0; i < this.enemies.length; i++) {
-      const a = this.enemies[i];
-      if (a.dead || a.spawnTimer > 0) continue;
-      for (let j = i + 1; j < this.enemies.length; j++) {
-        const b = this.enemies[j];
-        if (b.dead || b.spawnTimer > 0) continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const min = a.radius + b.radius + 0.15;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.0001 && dist < min) {
-          const push = (min - dist) * 0.5;
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const aw = a.kind === "foreman" ? 0 : b.kind === "foreman" ? 1 : 0.5;
-          const bw = b.kind === "foreman" ? 0 : a.kind === "foreman" ? 1 : 0.5;
-          a.x -= nx * push * aw * 2;
-          a.z -= nz * push * aw * 2;
-          b.x += nx * push * bw * 2;
-          b.z += nz * push * bw * 2;
-        }
-      }
-    }
-  }
-
-  private bossPattern(e: Enemy): void {
-    const pat = e.patternIndex % 4;
-    e.patternIndex += 1;
-    if (pat === 0 || pat === 3) {
-      const n = e.enraged ? 16 : 12;
-      const offset = this.rng() * Math.PI * 2;
-      const speed = e.enraged ? 11.5 : 9.5;
-      for (let i = 0; i < n; i++) {
-        const a = offset + (i / n) * Math.PI * 2;
-        this.spawnShot(e.x, e.z, Math.sin(a), Math.cos(a), speed, 8 + this.wave * 0.6, "foreman");
-      }
-      this.events.push({ type: "slam", x: e.x, z: e.z, radius: 2.4 });
-    } else if (pat === 1) {
-      const adds = this.enemies.filter((x) => !x.dead && x.kind !== "foreman").length;
-      if (adds < 8) {
-        const kinds: EnemyKind[] = e.enraged ? ["scrapper", "scrapper", "gunner"] : ["scrapper", "scrapper", "scrapper"];
-        kinds.forEach((kind, i) => {
-          const a = e.angle + Math.PI + (i - 1) * 0.7;
-          const x = e.x + Math.sin(a) * 3.2;
-          const z = e.z + Math.cos(a) * 3.2;
-          this.spawnEnemy(kind, x, z, 0.7);
-        });
-      }
+    if (this.phase === "dead" || p.abilityCd > 0) return;
+    const cls = CLASSES[this.classId];
+    const cd = cls.ability.cooldown;
+    if (cls.ability.id === "turret") {
+      if (this.turrets.length >= 2) this.turrets.shift();
+      const tx = clamp(p.x + Math.sin(p.angle) * 1.8 + Math.cos(p.angle) * 1.1, -ARENA_RADIUS + 1.2, ARENA_RADIUS - 1.2);
+      const tz = clamp(p.z + Math.cos(p.angle) * 1.8 - Math.sin(p.angle) * 1.1, -ARENA_RADIUS + 1.2, ARENA_RADIUS - 1.2);
+      this.turrets.push({ x: tx, z: tz, life: 8, maxLife: 8, cd: 0.2, angle: p.angle });
+      p.abilityCd = cd;
+    } else if (cls.ability.id === "dash") {
+      p.dashTimer = p.dashMax;
+      p.dashDirX = Math.sin(p.aimAngle);
+      p.dashDirZ = Math.cos(p.aimAngle);
+      p.dashInvuln = 0.48;
+      p.critReady = true;
+      p.abilityCd = cd;
+    } else if (cls.ability.id === "overdrive") {
+      p.rampage = 5;
+      p.abilityCd = cd;
     } else {
-      const p = this.player;
-      e.telegraph = { timer: 1.1, duration: 1.1, radius: 5.0, x: p.x, z: p.z };
-      e.patternTimer = 0.35;
-    }
-  }
-
-  private fireSlam(e: Enemy): void {
-    const tg = e.telegraph;
-    if (!tg) return;
-    const p = this.player;
-    const d = Math.hypot(p.x - tg.x, p.z - tg.z);
-    if (d <= tg.radius + PLAYER_RADIUS) {
-      this.hurtPlayer(e.damage, tg.x, tg.z, e.kind === "foreman" ? 14 : 11);
-    }
-    this.events.push({ type: "slam", x: tg.x, z: tg.z, radius: tg.radius });
-  }
-
-  private spawnShot(x: number, z: number, nx: number, nz: number, speed: number, damage: number, kind: EnemyKind): void {
-    this.shots.push({
-      id: this.nextId++,
-      x,
-      z,
-      vx: nx * speed,
-      vz: nz * speed,
-      radius: 0.24,
-      damage,
-      life: 4.5,
-      kind,
-    });
-    this.events.push({ type: "enemyShot", x, z, kind });
-  }
-
-  private updateShots(dt: number): void {
-    const p = this.player;
-    for (const s of this.shots) {
-      if (s.dead) continue;
-      s.x += s.vx * dt;
-      s.z += s.vz * dt;
-      s.life -= dt;
-      if (s.life <= 0 || Math.hypot(s.x, s.z) > ARENA_RADIUS + 1) {
-        s.dead = true;
-        continue;
+      p.shield = p.maxShield;
+      p.shieldTimer = cls.shieldDelay;
+      p.invuln = Math.max(p.invuln, 1.3);
+      p.abilityCd = cd;
+      const radius = 6.5;
+      for (const e of [...this.enemies]) {
+        if (e.hp <= 0) continue;
+        const dx = e.x - p.x;
+        const dz = e.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d <= radius + e.radius * 0.5) {
+          const inv = d > 0.01 ? 1 / d : 0;
+          const dmg = (58 + p.level * 6) * cls.damageMult;
+          this.damageEnemy(e, dmg, dx * inv, dz * inv, 10);
+        }
       }
-      if (p.alive && Math.hypot(s.x - p.x, s.z - p.z) < s.radius + PLAYER_RADIUS) {
-        this.hurtPlayer(s.damage, s.x, s.z, 4);
-        s.dead = true;
+      this.emit({ type: "explosion", x: p.x, z: p.z, radius, color: cls.accent });
+    }
+    this.emit({ type: "ability", classId: this.classId, name: cls.ability.name });
+  }
+
+  interact(): boolean {
+    const drop = this.getNearbyDrop();
+    if (!drop || !drop.weapon) return false;
+    const p = this.player;
+    if (this.phase === "dead") return false;
+    const old = p.slots[p.active];
+    p.slots[p.active] = drop.weapon;
+    p.slotAmmo[p.active] = weaponStats(drop.weapon).mag;
+    p.ammo = p.slotAmmo[p.active];
+    p.reloadTimer = 0;
+    p.reloadTotal = 0;
+    p.fireCd = Math.max(p.fireCd, 0.25);
+    drop.weapon = old;
+    drop.age = 0;
+    this.emit({ type: "pickup", x: drop.x, z: drop.z, kind: "weapon", rarity: p.slots[p.active].rarity });
+    this.emit({ type: "swap" });
+    return true;
+  }
+
+  getNearbyDrop(): Drop | null {
+    const p = this.player;
+    let best: Drop | null = null;
+    let bestDist = INTERACT_RANGE;
+    for (const d of this.drops) {
+      if (d.kind !== "weapon" || !d.weapon) continue;
+      const dist = Math.hypot(d.x - p.x, d.z - p.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
       }
     }
-    this.shots = this.shots.filter((s) => !s.dead);
+    return best;
   }
 
   nearestEnemy(x: number, z: number, maxDist: number): Enemy | null {
     let best: Enemy | null = null;
     let bestD = maxDist;
     for (const e of this.enemies) {
-      if (e.dead || e.spawnTimer > 0) continue;
+      if (e.hp <= 0 || e.spawnTimer > 0) continue;
       const d = Math.hypot(e.x - x, e.z - z);
       if (d < bestD) {
         bestD = d;
@@ -1002,377 +1309,74 @@ export class Game {
     return best;
   }
 
-  // ------------------------------------------------------------- waves/loot
-
-  private updateWaves(dt: number): void {
-    if (this.waveState === "prep") {
-      this.intermission -= dt;
-      if (this.intermission <= 0) this.startWave();
-      return;
-    }
-
-    if (this.spawnQueue.length > 0) {
-      const head = this.spawnQueue[0];
-      head.delay -= dt;
-      const alive = this.enemies.filter((e) => !e.dead).length;
-      const bossWave = this.wave % BOSS_EVERY === 0;
-      const cap = bossWave ? 9 : Math.min(14, 7 + Math.floor(this.wave / 2));
-      if (head.delay <= 0 && alive < cap) {
-        this.spawnQueue.shift();
-        const pos = this.pickSpawnPoint(head.kind === "foreman" ? 15 : 7);
-        this.spawnEnemy(head.kind, pos.x, pos.z);
-      }
-    }
-
-    if (this.spawnQueue.length === 0 && !this.enemies.some((e) => !e.dead)) {
-      this.completeWave();
-    }
-  }
-
-  private startWave(): void {
-    this.wave += 1;
-    const boss = this.wave % BOSS_EVERY === 0;
-    this.spawnQueue = this.buildQueue(boss);
-    this.waveState = "combat";
-    this.intermission = 0;
-    if (boss) {
-      this.showBanner(`WAVE ${this.wave}`, `${BOSS_NAME} is stomping in`, "boss", 2.6);
-    } else {
-      this.showBanner(`WAVE ${this.wave}`, `${this.spawnQueue.length} hostiles inbound`, "info", 2.0);
-    }
-    this.events.push({ type: "wave", wave: this.wave, boss });
-  }
-
-  private completeWave(): void {
-    const p = this.player;
-    const bonus = 120 * this.wave;
-    this.score += bonus;
-    p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.12);
-    this.events.push({ type: "waveClear", wave: this.wave });
-    this.showBanner(`WAVE ${this.wave} CLEAR`, `+${bonus} scrap points · patch-up +12% HP`, "good", 2.0);
-
-    // Reward drops: a patch-up kit and a freshly rolled weapon.
-    const hx = clamp(p.x + (this.rng() - 0.5) * 4, -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
-    const hz = clamp(p.z + (this.rng() - 0.5) * 4, -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
-    this.spawnDrop("health", hx, hz);
-    const wa = this.rng() * Math.PI * 2;
-    const wr = 5 + this.rng() * 7;
-    const weapon = rollWeapon(Math.max(1, this.wave), this.rng, {
-      minRarity: this.wave >= 9 ? "uncommon" : undefined,
-    });
-    this.spawnWeaponDrop(weapon, Math.sin(wa) * wr, Math.cos(wa) * wr);
-
-    this.waveState = "prep";
-    this.intermission = 3.2;
-  }
-
-  private buildQueue(boss: boolean): { kind: EnemyKind; delay: number }[] {
-    if (boss) return [{ kind: "foreman", delay: 1.1 }];
-    let budget = 5 + this.wave * 2.2;
-    const queue: { kind: EnemyKind; delay: number }[] = [];
-    const choices: { kind: EnemyKind; cost: number; weight: number }[] = [
-      { kind: "scrapper", cost: 1, weight: 3 },
-    ];
-    if (this.wave >= 2) choices.push({ kind: "gunner", cost: 1.7, weight: 1.7 });
-    if (this.wave >= 3) choices.push({ kind: "brute", cost: 3.3, weight: 1.0 });
-    if (this.wave >= 5) choices[0].weight = 2.2;
-
-    while (budget > 0.6 && queue.length < 26) {
-      const total = choices.reduce((a, c) => a + c.weight, 0);
-      let r = this.rng() * total;
-      let pick = choices[0];
-      for (const c of choices) {
-        r -= c.weight;
-        if (r <= 0) {
-          pick = c;
-          break;
-        }
-      }
-      if (pick.cost > budget + 0.4) {
-        pick = choices[0];
-      }
-      budget -= pick.cost;
-      queue.push({ kind: pick.kind, delay: queue.length === 0 ? 0.55 : 0.4 + this.rng() * 0.35 });
-    }
-    return queue;
-  }
-
-  private pickSpawnPoint(minDistFromPlayer: number): { x: number; z: number } {
-    const p = this.player;
-    const radius = ARENA_RADIUS - 1.8;
-    for (let i = 0; i < 14; i++) {
-      const a = this.rng() * Math.PI * 2;
-      const r = radius * (0.86 + this.rng() * 0.14);
-      const x = Math.sin(a) * r;
-      const z = Math.cos(a) * r;
-      if (Math.hypot(x - p.x, z - p.z) >= minDistFromPlayer) return { x, z };
-    }
-    const a = Math.atan2(p.z, p.x) + Math.PI + (this.rng() - 0.5) * 0.8;
-    return { x: Math.sin(a) * radius, z: Math.cos(a) * radius };
-  }
-
-  private spawnEnemy(kind: EnemyKind, x: number, z: number, spawnDelay = 0.9): Enemy {
-    const def = ENEMY_STATS[kind];
-    const isBoss = kind === "foreman";
-    const hpBase = isBoss
-      ? def.hp * (1 + Math.max(0, this.wave - BOSS_EVERY) * 0.24)
-      : def.hp * (1 + Math.max(0, this.wave - 1) * 0.15);
-    const dmgScale = 1 + Math.max(0, this.wave - 1) * 0.07;
-    const r = ARENA_RADIUS - 2.5;
-    const d = Math.hypot(x, z);
-    if (d > r) {
-      x *= r / d;
-      z *= r / d;
-    }
-    const e: Enemy = {
-      id: this.nextId++,
-      kind,
-      x,
-      z,
-      vx: 0,
-      vz: 0,
-      kx: 0,
-      kz: 0,
-      hp: Math.round(hpBase),
-      maxHp: Math.round(hpBase),
-      radius: def.radius,
-      speed: def.speed * (isBoss ? 1 + Math.max(0, this.wave - BOSS_EVERY) * 0.015 : 1),
-      damage: def.damage * dmgScale,
-      xp: def.xp,
-      score: def.score,
-      angle: Math.atan2(this.player.x - x, this.player.z - z),
-      spawnTimer: spawnDelay,
-      spawnMax: spawnDelay,
-      attackTimer: 0.4,
-      fireTimer: 0.8 + this.rng() * 0.9,
-      strafe: this.rng() < 0.5 ? -1 : 1,
-      strafeTimer: 1.5,
-      hitFlash: 0,
-      lunge: 0,
-      telegraph: null,
-      patternTimer: isBoss ? 1.4 : 0,
-      patternIndex: 0,
-      enraged: false,
-      dead: false,
-    };
-    this.enemies.push(e);
-    this.events.push({ type: "spawn", x, z, kind });
-    return e;
-  }
-
-  private rollDrops(e: Enemy): void {
-    const boss = e.kind === "foreman";
-    const healthChance = boss ? 1 : e.kind === "brute" ? 0.34 : 0.06;
-    const shieldChance = boss ? 1 : e.kind === "brute" ? 0.2 : 0.05;
-    const weaponChance = boss ? 1 : e.kind === "brute" ? 0.09 : e.kind === "gunner" ? 0.03 : 0.012;
-
-    if (this.rng() < healthChance) this.spawnDrop("health", e.x + (this.rng() - 0.5) * 0.8, e.z + (this.rng() - 0.5) * 0.8);
-    if (this.rng() < shieldChance) this.spawnDrop("shield", e.x + (this.rng() - 0.5) * 0.8, e.z + (this.rng() - 0.5) * 0.8);
-    if (this.rng() < weaponChance) {
-      const weapon = rollWeapon(Math.max(1, this.wave), this.rng, {
-        minRarity: boss ? "rare" : this.wave >= 12 ? "uncommon" : undefined,
-      });
-      this.spawnWeaponDrop(weapon, e.x, e.z);
-    }
-  }
-
-  private spawnDrop(kind: DropKind, x: number, z: number): Drop {
-    const max = ARENA_RADIUS - 1.4;
-    const d = Math.hypot(x, z);
-    if (d > max) {
-      x *= max / d;
-      z *= max / d;
-    }
-    const life = kind === "weapon" ? 45 : 30;
-    const drop: Drop = {
-      id: this.nextId++,
-      kind,
-      x,
-      z,
-      age: 0,
-      life,
-      maxLife: life,
-      taken: false,
-    };
-    this.drops.push(drop);
-    if (this.drops.length > 12) {
-      const idx = this.drops.findIndex((item) => item.kind !== "weapon");
-      if (idx >= 0) {
-        this.drops[idx].taken = true;
-        this.drops = this.drops.filter((item) => !item.taken);
-      }
-    }
-    return drop;
-  }
-
-  private spawnWeaponDrop(weapon: Weapon, x: number, z: number): Drop {
-    const drop = this.spawnDrop("weapon", x, z);
-    drop.weapon = weapon;
-    return drop;
-  }
-
-  private updateDrops(dt: number): void {
-    const p = this.player;
-    for (const d of this.drops) {
-      if (d.taken) continue;
-      d.age += dt;
-      d.life -= dt;
-      if (d.life <= 0) {
-        d.taken = true;
-        continue;
-      }
-      if (d.kind === "weapon") continue;
-      const dist = Math.hypot(p.x - d.x, p.z - d.z);
-      if (dist < PLAYER_RADIUS + 0.95) {
-        if (d.kind === "health") {
-          p.hp = Math.min(p.maxHp, p.hp + 28);
-        } else {
-          p.shield = Math.min(p.maxShield, p.shield + 40);
-          p.shieldDelay = Math.min(p.shieldDelay, 0.4);
-        }
-        d.taken = true;
-        this.events.push({ type: "pickup", kind: d.kind, x: d.x, z: d.z });
-      }
-    }
-    this.drops = this.drops.filter((d) => !d.taken);
-  }
-
-  getNearbyDrop(): Drop | null {
-    const p = this.player;
-    let best: Drop | null = null;
-    let bestD = 2.9;
-    for (const d of this.drops) {
-      if (d.kind !== "weapon" || !d.weapon || d.taken) continue;
-      const dist = Math.hypot(p.x - d.x, p.z - d.z);
-      if (dist < bestD) {
-        bestD = dist;
-        best = d;
-      }
-    }
-    return best;
-  }
-
-  interact(): boolean {
-    const p = this.player;
-    if (!p.alive) return false;
-    const drop = this.getNearbyDrop();
-    if (!drop || !drop.weapon) return false;
-    const slot = p.slot;
-    const old = p.weapons[slot];
-    p.weapons[slot] = drop.weapon;
-    p.ammo[slot] = drop.weapon.magSize;
-    if (p.reloadSlot === slot) {
-      p.reloadSlot = -1;
-      p.reloadTimer = 0;
-    }
-    drop.weapon = old;
-    drop.age = 0;
-    drop.life = Math.max(drop.life, 30);
-    p.fireTimer = Math.max(p.fireTimer, 0.22);
-    this.events.push({ type: "pickup", kind: "weapon", x: drop.x, z: drop.z, rarity: drop.weapon.rarity });
-    return true;
-  }
-
-  swapWeapon(): void {
-    const p = this.player;
-    if (!p.alive) return;
-    this.selectSlot(p.slot === 0 ? 1 : 0);
-  }
-
-  selectSlot(slot: number): void {
-    const p = this.player;
-    if (!p.alive || (slot !== 0 && slot !== 1) || slot === p.slot) return;
-    p.slot = slot;
-    if (p.reloadSlot >= 0) {
-      p.reloadSlot = -1;
-      p.reloadTimer = 0;
-    }
-    p.fireTimer = Math.max(p.fireTimer, 0.2);
-    this.events.push({ type: "swap", slot });
-  }
-
-  private showBanner(title: string, sub: string, tone: Tone, duration: number): void {
-    this.banner = { id: this.bannerSeq++, title, sub, tone };
-    this.bannerTimer = duration;
-  }
-
-  // ------------------------------------------------------------------- hud
-
-  private hudWeapon(slot: number): HudWeapon {
-    const p = this.player;
-    const w = p.weapons[slot];
-    const reloading = p.reloadSlot === slot;
-    return {
-      name: w.name,
-      rarity: w.rarity,
-      archetype: w.archetype,
-      dps: w.dps,
-      mods: w.mods,
-      level: w.level,
-      ammo: p.ammo[slot],
-      magSize: w.magSize,
-      reloading,
-      reloadProgress: reloading ? clamp(1 - p.reloadTimer / Math.max(0.01, p.reloadDuration), 0, 1) : 0,
-    };
-  }
-
   getHud(): HudSnapshot {
     const p = this.player;
-    const cls = getClass(this.classId);
-    const boss = this.enemies.find((e) => !e.dead && e.kind === "foreman") || null;
-    const alive = this.enemies.filter((e) => !e.dead).length;
-    const near = this.getNearbyDrop();
-    let nearDrop: HudDrop | null = null;
-    if (near && near.weapon) {
-      const current = p.weapons[p.slot];
-      const diff = Math.round((near.weapon.dps - current.dps) * 10) / 10;
+    const cls = CLASSES[this.classId];
+    const st = this.activeStats();
+    const toHud = (w: Weapon): HudWeapon => {
+      const ws = weaponStats(w);
+      return {
+        name: w.name,
+        rarity: w.rarity,
+        archetype: w.archetype,
+        level: w.level,
+        mods: w.mods,
+        dps: weaponDps(w),
+        mag: ws.mag,
+        auto: true,
+      };
+    };
+    const boss = this.enemies.find((e) => e.kind === "foreman");
+    const drop = this.getNearbyDrop();
+    let nearDrop: HudNearDrop | null = null;
+    if (drop && drop.weapon) {
+      const ws = weaponStats(drop.weapon);
       nearDrop = {
-        name: near.weapon.name,
-        rarity: near.weapon.rarity,
-        archetype: near.weapon.archetype,
-        dps: near.weapon.dps,
-        mods: near.weapon.mods,
-        level: near.weapon.level,
-        compareDps: diff,
-        better: diff > 0,
+        id: drop.id,
+        kind: "weapon",
+        name: drop.weapon.name,
+        rarity: drop.weapon.rarity,
+        dps: weaponDps(drop.weapon),
+        diff: weaponDps(drop.weapon) - weaponDps(this.activeWeapon()),
+        archetype: drop.weapon.archetype,
+        weaponLevel: drop.weapon.level,
+        mods: drop.weapon.mods,
+        mag: ws.mag,
       };
     }
-
-    const ab = cls.ability;
-    const active = p.abilityTimer > 0 && ab.duration > 0;
     return {
+      phase: this.phase,
       classId: this.classId,
-      hp: Math.max(0, Math.round(p.hp)),
-      maxHp: Math.round(p.maxHp),
-      shield: Math.max(0, Math.round(p.shield)),
-      maxShield: Math.round(p.maxShield),
-      level: p.level,
-      xp: Math.round(p.xp),
-      xpNext: p.xpNext,
       wave: this.wave,
-      waveState: this.waveState,
-      intermission: Math.max(0, this.intermission),
-      enemiesLeft: alive + this.spawnQueue.length,
-      boss: boss ? { name: BOSS_NAME, hp: Math.max(0, boss.hp), maxHp: boss.maxHp, enraged: boss.enraged } : null,
-      weapons: [this.hudWeapon(0), this.hudWeapon(1)],
-      slot: p.slot,
-      ability: {
-        name: ab.name,
-        cooldown: p.abilityCooldown,
-        cooldownMax: ab.cooldown,
-        active,
-        timer: p.abilityTimer,
-        duration: ab.duration,
-      },
-      guaranteedCrit: p.guaranteedCrit > 0,
-      rampageTimer: p.rampageTimer,
-      turretTime: this.turret ? Math.max(0, this.turret.time) : 0,
-      banner: this.banner,
-      nearDrop,
       score: this.score,
       kills: this.kills,
       time: this.time,
-      alive: p.alive,
+      enemies: this.enemies.length,
+      enemiesLeft: this.enemies.length + this.queue.length,
+      boss: boss ? { name: BOSS_NAME, hp: Math.max(0, boss.hp), maxHp: boss.maxHp, enraged: boss.enraged } : null,
+      hp: Math.max(0, p.hp),
+      maxHp: p.maxHp,
+      shield: Math.max(0, p.shield),
+      maxShield: p.maxShield,
+      xp: p.xp,
+      xpNext: p.xpNext,
+      level: p.level,
+      active: p.active,
+      slots: [toHud(p.slots[0]), toHud(p.slots[1])],
+      ammo: p.ammo,
+      mag: st.mag,
+      reloading: p.reloadTimer > 0,
+      reload: p.reloadTotal > 0 ? 1 - p.reloadTimer / p.reloadTotal : 0,
+      reloadLeft: Math.max(0, p.reloadTimer),
+      ability: { name: cls.ability.name, desc: cls.ability.desc, cd: p.abilityCd, max: cls.ability.cooldown },
+      rampage: p.rampage,
+      critReady: p.critReady,
+      turretLife: this.turrets.length > 0 ? Math.max(...this.turrets.map((t) => t.life)) : 0,
+      nearDrop,
+      banner: this.banner,
+      intermission: this.phase === "intermission" || this.phase === "prep" ? Math.max(0, this.intermission) : 0,
+      nextBoss: (this.wave + 1) % BOSS_EVERY === 0,
+      dashActive: p.dashTimer > 0,
     };
   }
 }

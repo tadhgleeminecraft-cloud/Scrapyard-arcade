@@ -1,57 +1,46 @@
-/**
- * Three.js presentation layer for RUSTLINE. Reads the Game simulation, renders the
- * cel-shaded scene, and turns GameEvents into pooled visual effects.
- */
 import * as THREE from "three";
-import { buildArena, type Arena } from "@/game/arena";
+import { CLASSES, type ClassId } from "@/lib/classes";
+import { RARITY, type ArchetypeId, type RarityId } from "@/lib/loot";
+import { AMBER, CORAL, INK, MINT, PAPER, SKY, TEAL } from "@/lib/palette";
+import { buildArena, type Arena } from "./arena";
 import {
   FX_GEO,
-  INK_MAT,
   buildDropRig,
   buildEnemy,
   buildHero,
   buildTurret,
   buildWeaponModel,
+  disposeKit,
   disposeObject,
   type DropRig,
   type EnemyRig,
   type HeroRig,
   type TurretRig,
-} from "@/game/models";
-import type { DropKind, EnemyKind, Game, GameEvent } from "@/game/world";
-import { getClass, type ClassId } from "@/lib/classes";
-import { RARITY } from "@/lib/loot";
+} from "./models";
+import { ARENA_RADIUS, type DropKind, type EnemyKind, type Game, type GameEvent } from "./world";
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+export type CameraMode = "intro" | "play" | "dead";
 
-const ENEMY_COLOR: Record<EnemyKind, string> = {
-  scrapper: "#aab4c4",
-  gunner: "#a78bfa",
-  brute: "#ff9a4d",
-  foreman: "#ff4b6e",
-};
+interface EnemyView {
+  rig: EnemyRig;
+  kind: EnemyKind;
+  seen: boolean;
+}
 
-const KILL_RADIUS: Record<EnemyKind, number> = {
-  scrapper: 1.0,
-  gunner: 1.3,
-  brute: 2.2,
-  foreman: 5.0,
-};
+interface DropView {
+  rig: DropRig;
+  key: string;
+  kind: DropKind;
+}
 
-const DROP_COLOR: Record<DropKind, string> = {
-  health: "#2fbf71",
-  shield: "#3b9dff",
-  weapon: "#f5a524",
-};
-
-interface TracerSlot {
+interface TracerFx {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   life: number;
   maxLife: number;
 }
 
-interface ParticleSlot {
+interface ParticleFx {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   vx: number;
@@ -61,583 +50,790 @@ interface ParticleSlot {
   maxLife: number;
   size: number;
   gravity: number;
-  spin: number;
+  spinX: number;
+  spinZ: number;
 }
 
-interface RingSlot {
+interface RingFx {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   life: number;
   maxLife: number;
-  radius: number;
+  from: number;
+  to: number;
 }
 
-interface DecalSlot {
-  group: THREE.Group;
-  fill: THREE.Mesh;
-  ring: THREE.Mesh;
-  fillMat: THREE.MeshBasicMaterial;
-  ringMat: THREE.MeshBasicMaterial;
-  used: boolean;
-}
-
-interface OrbSlot {
+interface OrbView {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
+  seen: boolean;
 }
 
-interface EnemyView {
-  rig: EnemyRig;
-  kind: EnemyKind;
+interface TelegraphView {
+  ring: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  disc: THREE.Mesh;
+  discMat: THREE.MeshBasicMaterial;
 }
 
-interface DropView {
-  rig: DropRig;
-  key: string;
+const ENEMY_COLORS: Record<EnemyKind, string[]> = {
+  scrapper: ["#9a72e0", "#c9a6ff", CORAL],
+  gunner: ["#6aa7c9", "#a9d8f0", AMBER],
+  brute: ["#e06a4a", "#f7b32b", "#4a3c5c"],
+  foreman: ["#f7b32b", CORAL, "#5fe0d6", "#6c6690"],
+};
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function approachAngle(cur: number, target: number, t: number): number {
+  let diff = target - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * clamp(t, 0, 1);
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+function tracerColor(archetype: ArchetypeId, crit: boolean, turret: boolean): string {
+  if (crit) return "#ffd23f";
+  if (turret) return "#5fe0d6";
+  switch (archetype) {
+    case "sidearm":
+      return "#9fe9ff";
+    case "repeater":
+      return "#7df2e6";
+    case "scattergun":
+      return "#ffb28a";
+    case "longrifle":
+      return "#ffe9a6";
+    default:
+      return "#ff8f6b";
+  }
 }
 
 export class GameRenderer {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly renderer: THREE.WebGLRenderer;
-  private readonly scene: THREE.Scene;
-  private readonly camera: THREE.PerspectiveCamera;
-  private readonly arena: Arena;
-  private readonly classColor: string;
-
-  private width = 1;
-  private height = 1;
-
-  // Player rig
-  private readonly hero: HeroRig;
-  private readonly shieldMesh: THREE.Mesh;
-  private readonly shieldMat: THREE.MeshBasicMaterial;
-  private readonly mountBase = new THREE.Vector3();
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private arena: Arena;
+  private hero: HeroRig;
+  private classColor: string;
+  private weaponGroup: THREE.Group | null = null;
   private weaponKey = "";
   private recoil = 0;
-  private walkSwing = 0;
-  private lean = 0;
 
-  // Camera
-  private readonly camPos = new THREE.Vector3(0, 24, 21);
-  private readonly camLook = new THREE.Vector3(0, 0.8, 0);
-  private camInit = false;
+  private camYaw = 0;
+  private camPos = new THREE.Vector3(0, 5, -9);
+  private camLook = new THREE.Vector3(0, 1.4, 0);
+  private orbit = 0.7;
   private shake = 0;
+  private mode: CameraMode = "intro";
 
-  // Pointer aiming
-  private readonly raycaster = new THREE.Raycaster();
-  private readonly pointerNdc = new THREE.Vector2();
-  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.8);
-  private readonly hitPoint = new THREE.Vector3();
-  private readonly aimPoint = { x: 0, z: 8 };
-  private reticleActive = false;
-  private readonly reticle: THREE.Group;
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private tmp = new THREE.Vector3();
+  private lastPlayer = { x: 0, z: 0 };
 
-  // Pools
-  private readonly tracers: TracerSlot[] = [];
-  private tracerCursor = 0;
-  private readonly particles: ParticleSlot[] = [];
-  private particleCursor = 0;
-  private readonly rings: RingSlot[] = [];
-  private ringCursor = 0;
-  private readonly decals: DecalSlot[] = [];
-  private decalCursor = 0;
-  private readonly orbs: OrbSlot[] = [];
-
-  // Enemies / drops / turret
-  private readonly enemyViews = new Map<number, EnemyView>();
-  private readonly enemyPools: Record<EnemyKind, EnemyRig[]> = {
+  private enemyViews = new Map<number, EnemyView>();
+  private enemyPools: Record<EnemyKind, EnemyRig[]> = {
     scrapper: [],
     gunner: [],
     brute: [],
     foreman: [],
   };
-  private readonly enemySeen = new Set<number>();
-  private readonly dropViews = new Map<number, DropView>();
-  private readonly dropSeen = new Set<number>();
-  private readonly turretRig: TurretRig;
-  private emberTimer = 0;
 
-  // Reusable scratch values
-  private readonly tmpA = new THREE.Vector3();
-  private readonly tmpB = new THREE.Vector3();
+  private tracers: TracerFx[] = [];
+  private tracerPool: TracerFx[] = [];
+  private particles: ParticleFx[] = [];
+  private particlePool: ParticleFx[] = [];
+  private rings: RingFx[] = [];
+  private ringPool: RingFx[] = [];
+
+  private drops = new Map<number, DropView>();
+  private orbs: OrbView[] = [];
+  private orbPool: OrbView[] = [];
+  private turretRigs: TurretRig[] = [];
+  private telegraphs: TelegraphView[] = [];
+
+  private reticle: THREE.Mesh;
+  private reticleMat: THREE.MeshBasicMaterial;
+  private burstRing: THREE.Mesh;
+  private burstRingMat: THREE.MeshBasicMaterial;
 
   constructor(canvas: HTMLCanvasElement, classId: ClassId) {
-    this.canvas = canvas;
-    this.classColor = getClass(classId).color;
-
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
+    this.classColor = CLASSES[classId].color;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 320);
+    this.scene.background = new THREE.Color("#2b93a0");
+    this.scene.fog = new THREE.Fog("#7ec6c3", 52, 150);
+
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 340);
+    this.camera.position.copy(this.camPos);
 
     this.arena = buildArena(this.scene);
+    this.arena.update(0, 0);
 
-    // Player
     this.hero = buildHero(classId);
-    this.mountBase.copy(this.hero.weaponMount.position);
     this.scene.add(this.hero.group);
 
-    this.shieldMat = new THREE.MeshBasicMaterial({
-      color: "#7fe3ff",
+    // Aim reticle on the ground
+    this.reticleMat = new THREE.MeshBasicMaterial({
+      color: TEAL,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.85,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), this.shieldMat);
-    this.shieldMesh.position.y = 1.02;
-    this.shieldMesh.scale.set(0.95, 1.3, 0.95);
-    this.shieldMesh.visible = false;
-    this.hero.group.add(this.shieldMesh);
-
-    // Aim reticle: white ring with an ink outline so it reads on the sand
-    this.reticle = new THREE.Group();
-    const retMat = new THREE.MeshBasicMaterial({
-      color: "#fffdf5",
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const retInkMat = new THREE.MeshBasicMaterial({
-      color: "#1b1a2e",
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const retInk = new THREE.Mesh(FX_GEO.ring, retInkMat);
-    retInk.rotation.x = -Math.PI / 2;
-    retInk.scale.set(1.06, 1.06, 1);
-    const retRing = new THREE.Mesh(FX_GEO.ring, retMat);
-    retRing.rotation.x = -Math.PI / 2;
-    retRing.position.y = 0.006;
-    retRing.scale.set(0.95, 0.95, 1);
-    const retDot = new THREE.Mesh(FX_GEO.disc, retMat);
-    retDot.rotation.x = -Math.PI / 2;
-    retDot.position.y = 0.008;
-    retDot.scale.set(0.14, 0.14, 1);
-    this.reticle.add(retInk, retRing, retDot);
+    this.reticle = new THREE.Mesh(FX_GEO.reticle, this.reticleMat);
+    this.reticle.scale.setScalar(0.42);
+    this.reticle.position.y = 0.05;
     this.reticle.visible = false;
     this.scene.add(this.reticle);
 
-    // Tracer pool
-    for (let i = 0; i < 36; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, depthWrite: false });
-      const mesh = new THREE.Mesh(FX_GEO.tracers, mat);
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.tracers.push({ mesh, mat, life: 0, maxLife: 0.08 });
-    }
+    // Expanding burst ring on the hero (ability / level up flash)
+    this.burstRingMat = new THREE.MeshBasicMaterial({
+      color: AMBER,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.burstRing = new THREE.Mesh(FX_GEO.ring, this.burstRingMat);
+    this.burstRing.visible = false;
+    this.scene.add(this.burstRing);
 
-    // Particle pool
-    for (let i = 0; i < 170; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true });
-      const mesh = new THREE.Mesh(FX_GEO.particle, mat);
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        mat,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        life: 0,
-        maxLife: 1,
-        size: 1,
-        gravity: 14,
-        spin: 0,
-      });
-    }
-
-    // Ground ring pool
-    for (let i = 0; i < 14; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: "#ffffff",
+    // Slam telegraph pool
+    for (let i = 0; i < 5; i++) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: CORAL,
         transparent: true,
         opacity: 0.9,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(FX_GEO.ring, mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.rings.push({ mesh, mat, life: 0, maxLife: 0.35, radius: 1 });
-    }
-
-    // Decal pool (telegraph fills + border rings, spawn markers)
-    for (let i = 0; i < 30; i++) {
-      const fillMat = new THREE.MeshBasicMaterial({
-        color: "#ff5a4d",
+      const discMat = new THREE.MeshBasicMaterial({
+        color: CORAL,
         transparent: true,
-        opacity: 0.25,
+        opacity: 0.2,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: "#ff5a4d",
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const group = new THREE.Group();
-      const fill = new THREE.Mesh(FX_GEO.disc, fillMat);
-      fill.rotation.x = -Math.PI / 2;
-      const ring = new THREE.Mesh(FX_GEO.ring, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.006;
-      group.add(fill, ring);
-      group.visible = false;
-      this.scene.add(group);
-      this.decals.push({ group, fill, ring, fillMat, ringMat, used: false });
+      const ring = new THREE.Mesh(FX_GEO.reticle, ringMat);
+      ring.visible = false;
+      ring.renderOrder = 2;
+      const disc = new THREE.Mesh(FX_GEO.disc, discMat);
+      disc.visible = false;
+      disc.renderOrder = 1;
+      this.scene.add(ring);
+      this.scene.add(disc);
+      this.telegraphs.push({ ring, ringMat, disc, discMat });
     }
-
-    // Hostile orb pool
-    for (let i = 0; i < 110; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffb347" });
-      const mesh = new THREE.Mesh(FX_GEO.orb, mat);
-      const ink = new THREE.Mesh(FX_GEO.orb, INK_MAT);
-      ink.scale.setScalar(1.32);
-      mesh.add(ink);
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.orbs.push({ mesh, mat });
-    }
-
-    // Turret
-    this.turretRig = buildTurret(this.classColor);
-    this.turretRig.group.visible = false;
-    this.scene.add(this.turretRig.group);
   }
 
-  resize(width: number, height: number): void {
-    this.width = Math.max(1, width);
-    this.height = Math.max(1, height);
-    this.renderer.setSize(this.width, this.height, false);
-    this.camera.aspect = this.width / this.height;
+  resize(w: number, h: number): void {
+    const width = Math.max(1, w);
+    const height = Math.max(1, h);
+    this.renderer.setSize(width, height, false);
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    const portrait = aspect < 0.95;
+    this.camera.fov = portrait ? 68 : 60;
     this.camera.updateProjectionMatrix();
   }
 
-  /** Raycast a screen position onto the arena aim plane. Also moves the 3D reticle. */
-  pointerToGround(clientX: number, clientY: number): { x: number; z: number } | null {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    this.pointerNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint);
-    if (!hit) {
-      this.reticleActive = false;
-      return null;
+  /** Smoothed yaw of the chase camera; used for camera-relative movement. */
+  getCameraYaw(): number {
+    return this.camYaw;
+  }
+
+  /** Converts screen coordinates to a world point on the arena floor. */
+  pointerToGround(clientX: number, clientY: number): { x: number; z: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { x: this.lastPlayer.x, z: this.lastPlayer.z + 10 };
+    this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const ray = this.raycaster.ray;
+    if (ray.direction.y < -0.015) {
+      const t = (0.25 - ray.origin.y) / ray.direction.y;
+      if (t > 0 && t < 160) {
+        return { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t };
+      }
     }
-    this.aimPoint.x = clamp(hit.x, -32, 32);
-    this.aimPoint.z = clamp(hit.z, -32, 32);
-    this.reticleActive = true;
-    return { x: this.aimPoint.x, z: this.aimPoint.z };
+    return {
+      x: this.lastPlayer.x + Math.sin(this.camYaw) * 18,
+      z: this.lastPlayer.z + Math.cos(this.camYaw) * 18,
+    };
   }
 
-  clearPointer(): void {
-    this.reticleActive = false;
-  }
+  sync(game: Game, events: GameEvent[], dt: number, time: number, mode: CameraMode): void {
+    dt = Math.min(dt, 0.05);
+    this.mode = mode;
+    const p = game.player;
+    this.lastPlayer.x = p.x;
+    this.lastPlayer.z = p.z;
 
-  sync(game: Game, events: GameEvent[], dt: number, time: number): void {
-    for (const ev of events) this.consumeEvent(ev, game);
-    this.updateEffects(dt);
+    this.handleEvents(events, game);
+
+    // Hero
+    this.ensureWeapon(p.slots[p.active].archetype, p.slots[p.active].rarity);
     this.updateHero(game, dt, time);
-    this.updateEnemies(game, dt, time);
-    this.updateDrops(game, time);
-    this.updateShots(game, time);
-    this.updateTurret(game, time);
-    this.updateCamera(game, dt, time);
-    this.arena.update(dt);
+
+    // Camera
+    this.updateCamera(game, dt, mode);
+
+    // World objects
+    this.syncEnemies(game, dt, time);
+    this.syncTelegraphs(game, time);
+    this.syncOrbs(game, dt, time);
+    this.syncDrops(game, dt, time);
+    this.syncTurrets(game, dt, time);
+    this.syncReticle(game, dt, time);
+
+    // FX
+    this.updateFx(dt);
+    this.updateBurstRing(dt);
+    this.arena.update(dt, time);
+
     this.renderer.render(this.scene, this.camera);
   }
 
-  // ------------------------------------------------------------------ events
+  private ensureWeapon(archetype: ArchetypeId, rarity: RarityId): void {
+    const key = `${archetype}|${rarity}`;
+    if (this.weaponKey === key) return;
+    this.weaponKey = key;
+    if (this.weaponGroup) {
+      this.hero.weaponMount.remove(this.weaponGroup);
+      disposeObject(this.weaponGroup);
+    }
+    const wm = buildWeaponModel(archetype, rarity);
+    this.hero.weaponMount.add(wm);
+    this.weaponGroup = wm;
+  }
 
-  private consumeEvent(ev: GameEvent, game: Game): void {
-    const px = game.player.x;
-    const pz = game.player.z;
-    switch (ev.type) {
-      case "shot": {
-        const turret = !!ev.turret;
-        const color = turret ? "#7fe8ff" : ev.crit ? "#ffe066" : RARITY[ev.rarity].color;
-        const thickness = turret ? 0.045 : ev.crit ? 0.11 : ev.archetype === "longrifle" ? 0.09 : 0.065;
-        const life = ev.archetype === "longrifle" ? 0.11 : ev.archetype === "thumper" ? 0.09 : 0.065;
-        this.emitTracer(ev.fromX, 1.14, ev.fromZ, ev.toX, 1.02, ev.toZ, color, thickness, life);
+  private updateHero(game: Game, dt: number, time: number): void {
+    const p = game.player;
+    const rig = this.hero;
+    rig.group.position.set(p.x, 0, p.z);
+    rig.group.rotation.y = p.angle;
 
-        if (!turret) {
-          this.recoil = Math.min(
-            1.3,
-            this.recoil + (ev.archetype === "scattergun" || ev.archetype === "thumper" ? 0.9 : ev.archetype === "longrifle" ? 0.8 : 0.32),
-          );
-          if (ev.archetype !== "scattergun") {
-            const dx = ev.toX - ev.fromX;
-            const dz = ev.toZ - ev.fromZ;
-            const len = Math.hypot(dx, dz) || 1;
-            const ux = dx / len;
-            const uz = dz / len;
-            for (let i = 0; i < 2; i++) {
-              this.emitParticle(
-                ev.fromX + ux * 0.15,
-                1.12,
-                ev.fromZ + uz * 0.15,
-                ux * (3 + Math.random() * 3) + (Math.random() - 0.5) * 2,
-                (Math.random() - 0.2) * 2,
-                uz * (3 + Math.random() * 3) + (Math.random() - 0.5) * 2,
-                ev.crit ? "#ffe066" : color,
-                0.13,
-                0.9,
-                2,
-              );
-            }
-          }
-        }
-        if (ev.crit) {
-          this.emitBurst(ev.toX, 1.0, ev.toZ, 3, "#ffe066", 5, 0.85, 10, 0.7);
-        }
-        break;
-      }
-      case "explosion": {
-        const d = Math.hypot(ev.x - px, ev.z - pz);
-        this.emitRing(ev.x, ev.z, ev.radius, ev.color, 0.4);
-        this.emitBurst(ev.x, 0.5, ev.z, 10, ev.color, ev.radius * 2.2, 1.15, 14, 0.75);
-        if (d < 9) this.shake = Math.min(1.6, this.shake + 0.22);
-        break;
-      }
-      case "kill": {
-        const color = ENEMY_COLOR[ev.kind];
-        const radius = KILL_RADIUS[ev.kind];
-        this.emitRing(ev.x, ev.z, radius, color, ev.boss ? 0.6 : 0.32);
-        this.emitBurst(
-          ev.x,
-          0.8,
-          ev.z,
-          ev.boss ? 30 : ev.kind === "brute" ? 16 : 9,
-          color,
-          ev.boss ? 13 : 6.5,
-          ev.boss ? 1.5 : 1.05,
-          15,
-          0.8,
-        );
-        if (ev.boss) this.shake = Math.min(1.8, this.shake + 0.9);
-        break;
-      }
-      case "hurt": {
-        this.shake = Math.min(1.6, this.shake + (ev.shield ? 0.28 : 0.5 + Math.min(ev.amount * 0.012, 0.35)));
-        this.emitBurst(ev.x, 1.0, ev.z, 5, ev.shield ? "#7fe3ff" : "#ff5a4d", 4.5, 0.9, 12, 0.6);
-        break;
-      }
-      case "shieldBreak": {
-        this.emitRing(ev.x, ev.z, 1.9, "#7fe3ff", 0.32);
-        this.emitBurst(ev.x, 1.1, ev.z, 10, "#7fe3ff", 6, 0.95, 10, 0.6);
-        this.shake = Math.min(1.6, this.shake + 0.35);
-        break;
-      }
-      case "pickup": {
-        const color = ev.kind === "weapon" && ev.rarity ? RARITY[ev.rarity].color : DROP_COLOR[ev.kind];
-        const radius = ev.kind === "weapon" ? 1.7 : 1.1;
-        this.emitRing(ev.x, ev.z, radius, color, 0.36);
-        this.emitBurst(ev.x, 0.9, ev.z, ev.kind === "weapon" ? 12 : 7, color, 5, 0.95, 10, 0.9);
-        break;
-      }
-      case "ability": {
-        this.emitRing(ev.x, ev.z, 2.4, this.classColor, 0.42);
-        this.emitBurst(ev.x, 1.0, ev.z, 12, this.classColor, 6.5, 1.0, 10, 0.8);
-        this.shake = Math.min(1.6, this.shake + 0.2);
-        break;
-      }
-      case "slam": {
-        const d = Math.hypot(ev.x - px, ev.z - pz);
-        this.emitRing(ev.x, ev.z, ev.radius, "#ff5a4d", 0.42);
-        this.emitBurst(ev.x, 0.3, ev.z, 9, "#f3e6cc", 6, 1.05, 12, 0.5);
-        this.shake = Math.min(1.8, this.shake + 0.5 * clamp(1 - d / 18, 0.2, 1));
-        break;
-      }
-      case "spawn": {
-        this.emitBurst(ev.x, 0.1, ev.z, 4, "#f5a524", 3, 0.8, 8, 1.1);
-        break;
-      }
-      case "death": {
-        this.emitRing(ev.x, ev.z, 3.6, "#ff5a4d", 0.65);
-        this.emitBurst(ev.x, 1.0, ev.z, 26, "#f2543d", 9, 1.25, 14, 0.9);
-        this.shake = 1.5;
-        break;
-      }
-      case "bossEnrage": {
-        this.emitRing(ev.x, ev.z, 5.2, "#ff5a4d", 0.65);
-        this.emitBurst(ev.x, 1.5, ev.z, 22, "#ff6b4a", 10, 1.35, 12, 0.95);
-        this.shake = Math.min(1.8, this.shake + 0.8);
-        break;
-      }
-      case "levelUp": {
-        this.emitRing(ev.x, ev.z, 2.9, "#ffd166", 0.55);
-        this.emitBurst(ev.x, 0.8, ev.z, 16, "#ffd166", 4.5, 0.95, 5, 1.5);
-        break;
-      }
-      case "wave": {
-        if (ev.boss) this.shake = Math.min(1.6, this.shake + 0.45);
-        break;
-      }
-      default:
-        break;
+    const moveAmt = clamp(p.speedNow / 7, 0, 1.15);
+    const phase = p.walkPhase;
+    const dashing = p.dashTimer > 0;
+
+    rig.legL.rotation.x = Math.sin(phase) * 0.9 * moveAmt;
+    rig.legR.rotation.x = -Math.sin(phase) * 0.9 * moveAmt;
+    rig.armL.rotation.x = -Math.sin(phase) * 0.75 * moveAmt + (p.rampage > 0 ? -0.5 : 0);
+    rig.armL.rotation.z = -0.08 - (p.rampage > 0 ? 0.25 : 0);
+    rig.armR.rotation.x = -1.12 - this.recoil * 0.18;
+    rig.body.rotation.x = moveAmt * (p.rampage > 0 ? 0.16 : 0.08) + (dashing ? 0.3 : 0);
+    rig.body.rotation.z = Math.sin(phase) * 0.045 * moveAmt;
+    rig.bob.position.y = p.moving ? Math.abs(Math.sin(phase)) * 0.08 * moveAmt : Math.sin(time * 2.3) * 0.035;
+
+    // Invulnerability blink (not during dash)
+    rig.bob.visible = !(p.invuln > 0 && !dashing && p.dashInvuln <= 0 && Math.floor(time * 26) % 2 === 0);
+    rig.ring.visible = this.mode !== "dead";
+
+    // Ring color: danger / overdrive / crit ready / class color
+    const hpRatio = p.hp / p.maxHp;
+    let ringColor = this.classColor;
+    if (p.rampage > 0) ringColor = AMBER;
+    else if (p.critReady) ringColor = "#ffd23f";
+    else if (hpRatio < 0.3) ringColor = CORAL;
+    rig.ringMat.color.set(ringColor);
+    rig.ringMat.opacity = 0.75 + Math.sin(time * 5) * 0.15;
+    rig.ring.scale.setScalar(p.rampage > 0 ? 1.15 + Math.sin(time * 9) * 0.08 : 1);
+
+    // Weapon recoil + rampage heft
+    this.recoil = Math.max(0, this.recoil - dt * 7.5);
+    rig.weaponMount.position.set(0.68, 1.74 - this.recoil * 0.03, 0.62 - this.recoil * 0.3);
+    rig.weaponMount.rotation.x = -this.recoil * 0.24;
+    rig.weaponMount.rotation.z = p.rampage > 0 ? -0.06 : 0;
+    if (this.weaponGroup) this.weaponGroup.scale.setScalar(p.rampage > 0 ? 1.12 : 1);
+
+    // Dash trail
+    if (dashing) {
+      this.spawnParticles(p.x, 1.1, p.z, 2, [CLASSES[game.classId].accent, PAPER], {
+        speed: 1.4,
+        size: 0.1,
+        life: 0.28,
+        up: 0.5,
+        gravity: 0,
+      });
     }
   }
 
-  // ----------------------------------------------------------------- effects
+  private updateCamera(game: Game, dt: number, mode: CameraMode): void {
+    const p = game.player;
+    const aspect = this.camera.aspect;
 
-  private emitTracer(
-    fromX: number,
-    fromY: number,
-    fromZ: number,
-    toX: number,
-    toY: number,
-    toZ: number,
-    color: string,
-    thickness: number,
-    life: number,
-  ): void {
-    const dx = toX - fromX;
-    const dy = toY - fromY;
-    const dz = toZ - fromZ;
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 0.05) return;
-    const slot = this.tracers[this.tracerCursor];
-    this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
-    slot.mesh.visible = true;
-    slot.mesh.position.set((fromX + toX) / 2, (fromY + toY) / 2, (fromZ + toZ) / 2);
-    slot.mesh.lookAt(toX, toY, toZ);
-    slot.mesh.scale.set(thickness, thickness, len);
-    slot.mat.color.set(color);
-    slot.mat.opacity = 1;
-    slot.life = life;
-    slot.maxLife = life;
+    if (mode === "play") {
+      this.camYaw = approachAngle(this.camYaw, p.angle, 1 - Math.exp(-dt * 6.2));
+      const fx = Math.sin(this.camYaw);
+      const fz = Math.cos(this.camYaw);
+      const rx = -Math.cos(this.camYaw);
+      const rz = Math.sin(this.camYaw);
+
+      const narrow = clamp((0.95 - aspect) / 0.5, 0, 1);
+      const wide = clamp((aspect - 1.3) / 0.7, 0, 1);
+      const dist = 8.4 + narrow * 3.1 - wide * 0.7;
+      const height = 4.55 + narrow * 1.25;
+      const side = 1.18 - narrow * 0.25;
+      const lookAhead = 4.7 - narrow * 1.4 - wide * 0.6;
+
+      const desiredX = p.x - fx * dist + rx * side;
+      const desiredZ = p.z - fz * dist + rz * side;
+      const posT = 1 - Math.exp(-dt * 9.5);
+      this.camPos.x += (desiredX - this.camPos.x) * posT;
+      this.camPos.y += (height - this.camPos.y) * posT;
+      this.camPos.z += (desiredZ - this.camPos.z) * posT;
+
+      const lookT = 1 - Math.exp(-dt * 12);
+      this.camLook.x += (p.x + fx * lookAhead - this.camLook.x) * lookT;
+      this.camLook.y += (1.42 - this.camLook.y) * lookT;
+      this.camLook.z += (p.z + fz * lookAhead - this.camLook.z) * lookT;
+    } else {
+      this.orbit += dt * (mode === "intro" ? 0.22 : 0.1);
+      const radius = mode === "intro" ? 10 : 8.8;
+      const height = mode === "intro" ? 4.4 : 5.4;
+      const dx = p.x + Math.sin(this.orbit) * radius;
+      const dz = p.z + Math.cos(this.orbit) * radius;
+      const posT = 1 - Math.exp(-dt * 3.5);
+      this.camPos.x += (dx - this.camPos.x) * posT;
+      this.camPos.y += (height - this.camPos.y) * posT;
+      this.camPos.z += (dz - this.camPos.z) * posT;
+      const lookT = 1 - Math.exp(-dt * 6);
+      this.camLook.x += (p.x - this.camLook.x) * lookT;
+      this.camLook.y += (1.4 - this.camLook.y) * lookT;
+      this.camLook.z += (p.z - this.camLook.z) * lookT;
+    }
+
+    this.camPos.y = Math.max(1.25, this.camPos.y);
+
+    this.shake = Math.max(0, this.shake - dt * (2.2 + this.shake * 3.4));
+    const s = this.shake * this.shake;
+    const jx = (Math.random() - 0.5) * s * 0.55;
+    const jy = (Math.random() - 0.5) * s * 0.45;
+    const jz = (Math.random() - 0.5) * s * 0.55;
+
+    this.camera.position.set(this.camPos.x + jx, this.camPos.y + jy, this.camPos.z + jz);
+    this.camera.lookAt(this.camLook.x + jx * 0.6, this.camLook.y + jy * 0.6, this.camLook.z + jz * 0.6);
   }
 
-  private emitParticle(
+  // ---------- Enemies ----------
+
+  private acquireEnemy(kind: EnemyKind): EnemyRig {
+    const pool = this.enemyPools[kind];
+    const rig = pool.pop();
+    if (rig) {
+      rig.group.visible = true;
+      rig.group.scale.setScalar(1);
+      rig.group.position.y = 0;
+      rig.body.rotation.set(0, 0, 0);
+      rig.body.position.y = 0;
+      rig.hpGroup.visible = false;
+      return rig;
+    }
+    const fresh = buildEnemy(kind);
+    this.scene.add(fresh.group);
+    return fresh;
+  }
+
+  private syncEnemies(game: Game, dt: number, time: number): void {
+    const p = game.player;
+    for (const view of this.enemyViews.values()) view.seen = false;
+
+    // Turbo movement accumulates per-enemy walk phase in the sim, visuals read it
+    for (const e of game.enemies) {
+      let view = this.enemyViews.get(e.id);
+      if (!view) {
+        view = { rig: this.acquireEnemy(e.kind), kind: e.kind, seen: true };
+        this.enemyViews.set(e.id, view);
+      }
+      view.seen = true;
+      const rig = view.rig;
+
+      rig.group.position.set(e.x, 0, e.z);
+      rig.group.rotation.y = e.angle;
+
+      // Spawn pop-in
+      if (e.spawnTimer > 0) {
+        const t = clamp(1 - e.spawnTimer / e.spawnMax, 0, 1);
+        rig.group.scale.setScalar(0.25 + 0.75 * Math.max(0.01, easeOutBack(t)));
+        rig.hpGroup.visible = false;
+      } else {
+        const punch = 1 + e.hitFlash * 0.08;
+        rig.group.scale.setScalar(punch);
+      }
+
+      const striking = e.slamTimer > 0;
+      const moveAmt = e.moving && !striking ? 1 : 0;
+      const ph = e.walkPhase;
+      rig.legL.rotation.x = Math.sin(ph) * 0.72 * moveAmt;
+      rig.legR.rotation.x = -Math.sin(ph) * 0.72 * moveAmt;
+      rig.body.position.y = Math.abs(Math.sin(ph)) * 0.06 * moveAmt;
+      rig.body.rotation.x = e.lunge > 0 ? 0.3 : striking ? Math.sin(time * 55) * 0.03 : Math.sin(ph) * 0.03 * moveAmt;
+      rig.body.rotation.z = striking ? Math.sin(time * 48) * 0.045 : 0;
+
+      if (e.kind === "scrapper") {
+        rig.armL.rotation.x = -Math.sin(ph) * 0.6 * moveAmt - (e.lunge > 0 ? 1.3 : 0.15);
+        rig.armR.rotation.x = Math.sin(ph) * 0.6 * moveAmt - (e.lunge > 0 ? 1.3 : 0.15);
+      } else if (e.kind === "gunner") {
+        rig.armL.rotation.x = -0.45 + Math.sin(ph) * 0.2 * moveAmt;
+        rig.armR.rotation.x = -0.12 + Math.sin(ph) * 0.12 * moveAmt;
+        rig.armR.rotation.z = 0;
+      } else if (e.kind === "brute") {
+        rig.armL.rotation.x = -Math.sin(ph) * 0.4 * moveAmt;
+        rig.armR.rotation.x = Math.sin(ph) * 0.4 * moveAmt;
+        if (striking) {
+          const up = 1 - e.slamTimer / e.slamMax;
+          rig.armL.rotation.x = -2.4 * Math.sin(up * Math.PI);
+          rig.armR.rotation.x = -2.4 * Math.sin(up * Math.PI);
+        }
+      } else {
+        // Foreman
+        const hammerTarget = striking ? -1.7 * (1 - e.slamTimer / e.slamMax) : 0;
+        rig.armR.rotation.x += (hammerTarget - rig.armR.rotation.x) * Math.min(1, dt * 10);
+        rig.armL.rotation.x = -Math.sin(ph) * 0.3 * moveAmt;
+        if (e.enraged && Math.random() < dt * 22) {
+          this.spawnParticles(e.x + (Math.random() - 0.5) * 2.2, 1.2 + Math.random() * 2.4, e.z + (Math.random() - 0.5) * 2.2, 1, [AMBER, CORAL], {
+            speed: 1.2,
+            size: 0.12,
+            life: 0.5,
+            up: 2.2,
+            gravity: 1.5,
+          });
+        }
+      }
+
+      // Health bar
+      const showBar = e.kind !== "foreman" && e.hp < e.maxHp && e.spawnTimer <= 0;
+      rig.hpGroup.visible = showBar;
+      if (showBar) {
+        rig.hpGroup.lookAt(this.camera.position);
+        const ratio = clamp(e.hp / e.maxHp, 0, 1);
+        rig.hpFill.scale.x = Math.max(0.001, rig.hpWidth * ratio);
+        rig.hpFillMat.color.set(ratio > 0.5 ? MINT : ratio > 0.25 ? AMBER : CORAL);
+      }
+    }
+
+    // Release dead/removed enemies
+    for (const [id, view] of this.enemyViews) {
+      if (view.seen) continue;
+      view.rig.group.visible = false;
+      view.rig.hpGroup.visible = false;
+      this.enemyPools[view.kind].push(view.rig);
+      this.enemyViews.delete(id);
+    }
+    void p;
+  }
+
+  private syncTelegraphs(game: Game, _time: number): void {
+    let slot = 0;
+    for (const e of game.enemies) {
+      if (e.slamTimer <= 0 || slot >= this.telegraphs.length) continue;
+      const t = this.telegraphs[slot++];
+      const progress = clamp(1 - e.slamTimer / e.slamMax, 0, 1);
+      const color = e.kind === "foreman" ? AMBER : CORAL;
+      t.ringMat.color.set(color);
+      t.discMat.color.set(color);
+      t.disc.position.set(e.slamX, 0.045, e.slamZ);
+      t.disc.scale.setScalar(e.slamRadius);
+      t.discMat.opacity = 0.1 + progress * 0.34;
+      t.disc.visible = true;
+      t.ring.position.set(e.slamX, 0.08, e.slamZ);
+      t.ring.scale.setScalar(e.slamRadius * (1 - progress * 0.86));
+      t.ringMat.opacity = 0.95;
+      t.ring.visible = true;
+    }
+    for (let i = slot; i < this.telegraphs.length; i++) {
+      this.telegraphs[i].ring.visible = false;
+      this.telegraphs[i].disc.visible = false;
+    }
+  }
+
+  private acquireOrb(): OrbView {
+    const pooled = this.orbPool.pop();
+    if (pooled) {
+      pooled.mesh.visible = true;
+      return pooled;
+    }
+    const mat = new THREE.MeshBasicMaterial({ color: "#ff8a5c" });
+    const mesh = new THREE.Mesh(FX_GEO.orb, mat);
+    this.scene.add(mesh);
+    return { mesh, mat, seen: true };
+  }
+
+  private syncOrbs(game: Game, dt: number, time: number): void {
+    for (const o of this.orbs) o.seen = false;
+    let idx = 0;
+    for (const s of game.enemyShots) {
+      let view = this.orbs[idx];
+      if (!view) {
+        view = this.acquireOrb();
+        this.orbs.push(view);
+      }
+      view.seen = true;
+      view.mat.color.set(s.kind === "foreman" ? "#ffb703" : "#ff8559");
+      const bob = Math.sin(time * 9 + s.id) * 0.07;
+      view.mesh.position.set(s.x, 1.05 + bob, s.z);
+      view.mesh.scale.setScalar(s.radius * (1 + Math.sin(time * 16 + s.id) * 0.08));
+      // tiny trailing spark
+      if (Math.random() < dt * 30) {
+        this.spawnParticles(s.x, 1.05, s.z, 1, [s.kind === "foreman" ? "#ffb703" : "#ff8559"], {
+          speed: 0.4,
+          size: 0.07,
+          life: 0.22,
+          up: 0.3,
+          gravity: 0,
+        });
+      }
+      idx++;
+    }
+    for (let i = idx; i < this.orbs.length; i++) {
+      this.orbs[i].mesh.visible = false;
+      this.orbs[i].seen = false;
+      this.orbPool.push(this.orbs[i]);
+    }
+    if (this.orbs.length > idx) this.orbs.length = idx;
+  }
+
+  // ---------- Drops & turrets ----------
+
+  private releaseDrop(id: number): void {
+    const view = this.drops.get(id);
+    if (!view) return;
+    this.scene.remove(view.rig.group);
+    disposeObject(view.rig.group);
+    this.drops.delete(id);
+  }
+
+  private syncDrops(game: Game, dt: number, time: number): void {
+    const near = game.getNearbyDrop();
+    const alive = new Set<number>();
+    for (const d of game.drops) {
+      alive.add(d.id);
+      const key =
+        d.kind === "weapon" && d.weapon ? `${d.id}:${d.weapon.id}:${d.weapon.rarity}:${d.weapon.archetype}` : `${d.id}:${d.kind}`;
+      let view = this.drops.get(d.id);
+      if (view && view.key !== key) {
+        this.releaseDrop(d.id);
+        view = undefined;
+      }
+      if (!view) {
+        const rig = buildDropRig(d.kind, d.weapon?.rarity ?? "common", d.weapon);
+        this.scene.add(rig.group);
+        view = { rig, key, kind: d.kind };
+        this.drops.set(d.id, view);
+      }
+      const rig = view.rig;
+      rig.group.position.set(d.x, 0, d.z);
+      rig.group.visible = d.age > 40 ? Math.floor(time * 8) % 2 === 0 : true;
+      rig.spinner.rotation.y += dt * (d.kind === "weapon" ? 1.5 : 2.1);
+      rig.spinner.position.y = 1.18 + Math.sin(time * 2.6 + d.id) * 0.14;
+      const highlighted = near !== null && near.id === d.id;
+      rig.beamMat.opacity = (highlighted ? 0.3 : 0.15) + (Math.sin(time * 3.6 + d.id) * 0.5 + 0.5) * 0.12;
+      rig.groundRing.scale.setScalar(highlighted ? 1.18 + Math.sin(time * 6) * 0.07 : 0.95);
+    }
+    for (const id of [...this.drops.keys()]) {
+      if (!alive.has(id)) this.releaseDrop(id);
+    }
+    // Turrets
+    for (let i = 0; i < game.turrets.length && i < 2; i++) {
+      const t = game.turrets[i];
+      let rig = this.turretRigs[i];
+      if (!rig) {
+        rig = buildTurret(this.classColor);
+        this.scene.add(rig.group);
+        this.turretRigs[i] = rig;
+      }
+      rig.group.visible = !(t.life < 1.2 && Math.floor(time * 10) % 2 === 0);
+      rig.group.position.set(t.x, 0, t.z);
+      rig.head.rotation.y = t.angle;
+      rig.head.position.y = 0.95 + Math.sin(time * 4 + i) * 0.03;
+    }
+    for (let i = game.turrets.length; i < this.turretRigs.length; i++) {
+      this.turretRigs[i].group.visible = false;
+    }
+  }
+
+  private syncReticle(game: Game, dt: number, time: number): void {
+    const show = this.mode === "play" && !game.input.autoAim;
+    this.reticle.visible = show;
+    if (!show) return;
+    let x = game.input.aimX;
+    let z = game.input.aimZ;
+    const rad = Math.hypot(x, z);
+    const lim = ARENA_RADIUS - 0.4;
+    if (rad > lim) {
+      x = (x / rad) * lim;
+      z = (z / rad) * lim;
+    }
+    this.reticle.position.set(x, 0.05, z);
+    this.reticle.rotation.y += dt * 1.4;
+    this.reticle.scale.setScalar(0.42 + this.recoil * 0.2 + Math.sin(time * 5) * 0.02);
+    const rarity = game.player.slots[game.player.active].rarity;
+    this.reticleMat.color.set(RARITY[rarity].color === "#b8b3a6" ? "#fff6e8" : RARITY[rarity].color);
+  }
+
+  // ---------- FX pools ----------
+
+  private spawnTracer(
     x: number,
     y: number,
     z: number,
-    vx: number,
-    vy: number,
-    vz: number,
+    angle: number,
+    length: number,
     color: string,
-    life: number,
-    size: number,
-    gravity: number,
+    thickness = 0.055,
+    life = 0.085,
   ): void {
-    const slot = this.particles[this.particleCursor];
-    this.particleCursor = (this.particleCursor + 1) % this.particles.length;
-    slot.mesh.visible = true;
-    slot.mesh.position.set(x, y, z);
-    slot.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-    slot.mesh.scale.setScalar(size);
-    slot.mat.color.set(color);
-    slot.mat.opacity = 1;
-    slot.vx = vx;
-    slot.vy = vy;
-    slot.vz = vz;
-    slot.life = life;
-    slot.maxLife = life;
-    slot.size = size;
-    slot.gravity = gravity;
-    slot.spin = (Math.random() - 0.5) * 14;
+    let fx = this.tracerPool.pop();
+    if (!fx) {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false, fog: false });
+      const mesh = new THREE.Mesh(FX_GEO.tracer, mat);
+      this.scene.add(mesh);
+      fx = { mesh, mat, life: 0, maxLife: 0.1 };
+    }
+    fx.mesh.visible = true;
+    fx.mat.color.set(color);
+    fx.mat.opacity = 0.95;
+    fx.life = life;
+    fx.maxLife = life;
+    const dx = Math.sin(angle);
+    const dz = Math.cos(angle);
+    fx.mesh.position.set(x + (dx * length) / 2, y, z + (dz * length) / 2);
+    fx.mesh.rotation.set(0, angle, 0);
+    fx.mesh.scale.set(thickness, thickness, length);
+    this.tracers.push(fx);
   }
 
-  private emitBurst(
+  private spawnParticles(
     x: number,
     y: number,
     z: number,
     count: number,
-    color: string,
-    speed: number,
-    size: number,
-    gravity: number,
-    up: number,
+    colors: string[],
+    opts: { speed?: number; size?: number; life?: number; up?: number; gravity?: number; dirX?: number; dirZ?: number } = {},
   ): void {
+    const speed = opts.speed ?? 4;
+    const size = opts.size ?? 0.16;
+    const life = opts.life ?? 0.55;
+    const up = opts.up ?? 2.6;
+    const gravity = opts.gravity ?? 9;
     for (let i = 0; i < count; i++) {
+      let fx = this.particlePool.pop();
+      if (!fx) {
+        const mat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+        const mesh = new THREE.Mesh(FX_GEO.particle, mat);
+        mesh.castShadow = false;
+        this.scene.add(mesh);
+        fx = { mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size, gravity };
+      }
+      fx.mat.color.set(colors[Math.floor(Math.random() * colors.length)]);
       const a = Math.random() * Math.PI * 2;
-      const sp = speed * (0.35 + Math.random() * 0.85);
-      this.emitParticle(
-        x + (Math.random() - 0.5) * 0.3,
-        y + (Math.random() - 0.5) * 0.3,
-        z + (Math.random() - 0.5) * 0.3,
-        Math.cos(a) * sp,
-        speed * up * (0.35 + Math.random() * 0.9),
-        Math.sin(a) * sp,
-        color,
-        0.3 + Math.random() * 0.32,
-        size * (0.7 + Math.random() * 0.6),
-        gravity,
-      );
+      const m = Math.random();
+      const s = speed * (0.35 + m * 0.85);
+      fx.vx = Math.cos(a) * s + (opts.dirX ?? 0);
+      fx.vz = Math.sin(a) * s + (opts.dirZ ?? 0);
+      fx.vy = up * (0.35 + Math.random() * 0.9);
+      fx.size = size * (0.65 + Math.random() * 0.75);
+      fx.maxLife = life * (0.65 + Math.random() * 0.6);
+      fx.life = fx.maxLife;
+      fx.gravity = gravity;
+      fx.spinX = (Math.random() - 0.5) * 14;
+      fx.spinZ = (Math.random() - 0.5) * 14;
+      fx.mesh.visible = true;
+      fx.mesh.position.set(x, Math.max(0.1, y), z);
+      fx.mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      fx.mesh.scale.setScalar(fx.size);
+      this.particles.push(fx);
     }
   }
 
-  private emitRing(x: number, z: number, radius: number, color: string, life: number): void {
-    const slot = this.rings[this.ringCursor];
-    this.ringCursor = (this.ringCursor + 1) % this.rings.length;
-    slot.mesh.visible = true;
-    slot.mesh.position.set(x, 0.07, z);
-    slot.mesh.scale.setScalar(0.2);
-    slot.mat.color.set(color);
-    slot.mat.opacity = 0.9;
-    slot.radius = radius;
-    slot.life = life;
-    slot.maxLife = life;
+  private spawnRing(x: number, z: number, color: string, from: number, to: number, life = 0.38, y = 0.07): void {
+    let fx = this.ringPool.pop();
+    if (!fx) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const mesh = new THREE.Mesh(FX_GEO.ring, mat);
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      fx = { mesh, mat, life: 0, maxLife: 0.4, from: 0.2, to: 1.5 };
+    }
+    fx.mesh.visible = true;
+    fx.mat.color.set(color);
+    fx.mat.opacity = 0.9;
+    fx.mesh.position.set(x, y, z);
+    fx.mesh.scale.setScalar(from);
+    fx.life = life;
+    fx.maxLife = life;
+    fx.from = from;
+    fx.to = to;
+    this.rings.push(fx);
   }
 
-  private claimDecal(
-    x: number,
-    z: number,
-    ringRadius: number,
-    color: string,
-    fillRadius: number,
-    fillOpacity: number,
-    ringOpacity: number,
-  ): void {
-    const slot = this.decals[this.decalCursor];
-    this.decalCursor = (this.decalCursor + 1) % this.decals.length;
-    slot.used = true;
-    slot.group.visible = true;
-    slot.group.position.set(x, 0.055, z);
-    slot.fillMat.color.set(color);
-    slot.ringMat.color.set(color);
-    slot.fillMat.opacity = fillOpacity;
-    slot.ringMat.opacity = ringOpacity;
-    const fr = Math.max(0.05, fillRadius);
-    const rr = Math.max(0.05, ringRadius);
-    slot.fill.scale.set(fr, fr, 1);
-    slot.ring.scale.set(rr, rr, 1);
+  private flashBurst(color: string, radius: number, life = 0.45): void {
+    this.burstRing.visible = true;
+    this.burstRingMat.color.set(color);
+    this.burstRingMat.opacity = 0.85;
+    this.burstRing.position.set(this.lastPlayer.x, 0.09, this.lastPlayer.z);
+    this.burstRing.scale.setScalar(radius * 0.25);
+    this.burstRing.userData.from = radius * 0.25;
+    this.burstRing.userData.to = radius;
+    this.burstRing.userData.life = life;
+    this.burstRing.userData.maxLife = life;
   }
 
-  private updateEffects(dt: number): void {
-    for (const t of this.tracers) {
-      if (t.life <= 0) continue;
+  private updateBurstRing(dt: number): void {
+    if (!this.burstRing.visible) return;
+    const u = this.burstRing.userData;
+    u.life -= dt;
+    if (u.life <= 0) {
+      this.burstRing.visible = false;
+      return;
+    }
+    const t = 1 - u.life / u.maxLife;
+    const e = 1 - Math.pow(1 - t, 3);
+    this.burstRing.scale.setScalar(u.from + (u.to - u.from) * e);
+    this.burstRingMat.opacity = 0.85 * (1 - t);
+  }
+
+  private updateFx(dt: number): void {
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i];
       t.life -= dt;
       if (t.life <= 0) {
         t.mesh.visible = false;
+        this.tracers.splice(i, 1);
+        this.tracerPool.push(t);
       } else {
-        t.mat.opacity = clamp(t.life / t.maxLife, 0, 1);
+        t.mat.opacity = t.life / t.maxLife;
       }
     }
-
-    for (const p of this.particles) {
-      if (p.life <= 0) continue;
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
         p.mesh.visible = false;
+        this.particles.splice(i, 1);
+        this.particlePool.push(p);
         continue;
       }
       p.vy -= p.gravity * dt;
@@ -650,374 +846,191 @@ export class GameRenderer {
         p.vx *= 0.7;
         p.vz *= 0.7;
       }
-      p.mesh.rotation.x += p.spin * dt;
-      p.mesh.rotation.y += p.spin * 0.7 * dt;
-      const ratio = clamp(p.life / p.maxLife, 0, 1);
-      p.mat.opacity = Math.min(1, ratio * 1.5);
+      p.mesh.rotation.x += p.spinX * dt;
+      p.mesh.rotation.z += p.spinZ * dt;
+      const ratio = p.life / p.maxLife;
       p.mesh.scale.setScalar(p.size * (0.35 + 0.65 * ratio));
     }
-
-    for (const r of this.rings) {
-      if (r.life <= 0) continue;
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
       r.life -= dt;
       if (r.life <= 0) {
         r.mesh.visible = false;
+        this.rings.splice(i, 1);
+        this.ringPool.push(r);
         continue;
       }
       const t = 1 - r.life / r.maxLife;
-      const eased = 1 - Math.pow(1 - t, 3);
-      r.mesh.scale.setScalar(r.radius * (0.2 + 0.85 * eased));
-      r.mat.opacity = (1 - t) * 0.9;
+      const e = 1 - Math.pow(1 - t, 3);
+      r.mesh.scale.setScalar(r.from + (r.to - r.from) * e);
+      r.mat.opacity = 0.9 * (1 - t);
     }
   }
 
-  // -------------------------------------------------------------------- hero
-
-  private updateHero(game: Game, dt: number, time: number): void {
-    const p = game.player;
-    const hero = this.hero;
-
-    hero.group.position.set(p.x, 0, p.z);
-    hero.group.rotation.y = p.angle;
-
-    // Weapon swap
-    const w = p.weapons[p.slot];
-    const key = `${w.archetype}|${w.rarity}`;
-    if (key !== this.weaponKey) {
-      this.weaponKey = key;
-      while (hero.weaponMount.children.length > 0) {
-        const child = hero.weaponMount.children[0];
-        hero.weaponMount.remove(child);
-        disposeObject(child);
-      }
-      const gun = buildWeaponModel(w.archetype, w.rarity);
-      gun.scale.setScalar(0.95);
-      hero.weaponMount.add(gun);
-    }
-
-    // Walk cycle + bob
-    const phase = p.walkPhase * 2.2;
-    const targetSwing = p.alive && p.moving ? Math.sin(phase) * 0.62 : 0;
-    const k = 1 - Math.exp(-14 * dt);
-    this.walkSwing += (targetSwing - this.walkSwing) * k;
-    if (p.dashTimer > 0) this.walkSwing = Math.sin(time * 40) * 0.7;
-    hero.legL.rotation.x = this.walkSwing;
-    hero.legR.rotation.x = -this.walkSwing;
-    hero.armL.rotation.x = -this.walkSwing * 0.6;
-
-    const rampage = p.rampageTimer > 0;
-    const bob = p.alive ? (p.moving ? Math.abs(Math.sin(phase)) * 0.07 : Math.sin(time * 2.2) * 0.018) : 0;
-    hero.body.position.y = bob;
-
-    const targetLean = !p.alive ? 0 : p.dashTimer > 0 ? 0.34 : 0;
-    this.lean += (targetLean - this.lean) * k;
-    hero.body.rotation.x = this.lean;
-    const fallTarget = p.alive ? 0 : -1.35;
-    hero.body.rotation.z += (fallTarget - hero.body.rotation.z) * (1 - Math.exp(-9 * dt));
-    hero.body.position.z += ((p.alive ? 0 : -0.25) - hero.body.position.z) * k;
-
-    // Rampage aura
-    hero.ringMat.color.set(rampage ? "#ffb020" : this.classColor);
-    const ringPulse = rampage ? 1.06 + 0.14 * Math.sin(time * 14) : 1;
-    hero.ring.scale.setScalar(ringPulse);
-    hero.ringMat.opacity = p.alive ? (rampage ? 0.95 : 0.8) : 0.25;
-    const bodyScale = p.alive ? (rampage ? 1.05 + 0.02 * Math.sin(time * 12) : 1) : 1;
-    hero.body.scale.setScalar(bodyScale);
-
-    // Invulnerability blink
-    const blink = p.alive && p.invuln > 0 && p.dashTimer <= 0 && Math.floor(time * 26) % 2 === 0;
-    hero.body.visible = p.alive ? !blink : true;
-
-    // Shield bubble
-    const showShield = p.alive && p.shield > 0.5;
-    hero.group.updateMatrixWorld();
-    this.shieldMesh.visible = showShield;
-    if (showShield) {
-      const frac = clamp(p.shield / Math.max(1, p.maxShield), 0, 1);
-      this.shieldMat.opacity = 0.07 + 0.1 * frac + (p.shieldDelay <= 0 ? 0.03 * Math.sin(time * 7) : 0);
-      const s = 0.95 + 0.025 * Math.sin(time * 4 + 1);
-      this.shieldMesh.scale.set(s, 1.3, s);
-      this.shieldMesh.rotation.y = time * 0.5;
-    }
-
-    // Weapon recoil + reload dip
-    this.recoil = Math.max(0, this.recoil - dt * 10);
-    let dip = 0;
-    if (p.reloadSlot >= 0) {
-      const rp = clamp(1 - p.reloadTimer / Math.max(0.01, p.reloadDuration), 0, 1);
-      dip = Math.sin(rp * Math.PI);
-    }
-    hero.weaponMount.position.set(
-      this.mountBase.x,
-      this.mountBase.y + this.recoil * 0.035 - dip * 0.14,
-      this.mountBase.z - this.recoil * 0.2,
-    );
-    hero.weaponMount.rotation.x = -this.recoil * 0.18 - dip * 0.5;
-    hero.weaponMount.rotation.z = dip * 0.35;
-  }
-
-  // ----------------------------------------------------------------- enemies
-
-  private acquireEnemyRig(kind: EnemyKind): EnemyRig {
-    const pool = this.enemyPools[kind];
-    const rig = pool.pop() ?? buildEnemy(kind);
-    rig.group.visible = true;
-    rig.hpGroup.visible = false;
-    this.scene.add(rig.group);
-    this.scene.add(rig.hpGroup);
-    return rig;
-  }
-
-  private updateEnemies(game: Game, dt: number, time: number): void {
-    this.enemySeen.clear();
-    for (const d of this.decals) d.used = false;
-
-    for (const e of game.enemies) {
-      this.enemySeen.add(e.id);
-      let view = this.enemyViews.get(e.id);
-      if (!view) {
-        view = { rig: this.acquireEnemyRig(e.kind), kind: e.kind };
-        this.enemyViews.set(e.id, view);
-      }
-      const rig = view.rig;
-      const g = rig.group;
-
-      let scale = rig.baseScale;
-      if (e.spawnTimer > 0) {
-        const prog = clamp(1 - e.spawnTimer / Math.max(0.01, e.spawnMax), 0, 1);
-        scale *= 0.15 + 0.85 * prog;
-        g.position.set(e.x, -0.55 * (1 - prog), e.z);
-        this.claimDecal(e.x, e.z, e.radius + 0.5, "#f5a524", (e.radius + 0.3) * prog, 0.18 + 0.1 * prog, 0.7);
-      } else {
-        g.position.set(e.x, 0, e.z);
-      }
-      g.rotation.y = e.angle;
-
-      const speed = Math.hypot(e.vx, e.vz);
-      const moving = speed > 0.4 && e.spawnTimer <= 0;
-      const stride = e.kind === "scrapper" ? 9 : e.kind === "gunner" ? 7 : e.kind === "brute" ? 4.6 : 3.6;
-      const amp = e.kind === "foreman" ? 0.3 : e.kind === "brute" ? 0.4 : 0.62;
-      const ph = time * stride + e.id * 1.7;
-      const swing = moving ? Math.sin(ph) * amp : 0;
-      if (rig.legL) rig.legL.rotation.x = swing;
-      if (rig.legR) rig.legR.rotation.x = -swing;
-
-      if (e.kind === "scrapper") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.09 : Math.sin(time * 2 + e.id) * 0.03;
-        rig.body.position.z += ((e.lunge > 0 ? 0.32 : 0) - rig.body.position.z) * Math.min(1, dt * 18);
-      } else if (e.kind === "gunner") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.045 : 0;
-        if (rig.armL) rig.armL.rotation.x = -0.9 + swing * 0.2;
-      } else if (e.kind === "brute") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.07 : Math.sin(time * 1.8 + e.id) * 0.03;
-        const windup = e.telegraph ? -1.7 : 0;
-        if (rig.armL) rig.armL.rotation.x = e.telegraph ? windup : swing * 0.55;
-        if (rig.armR) rig.armR.rotation.x = e.telegraph ? windup : -swing * 0.55;
-      } else {
-        const enraged = e.enraged;
-        rig.body.position.y = moving
-          ? Math.abs(Math.sin(ph)) * 0.1
-          : Math.sin(time * 1.6) * 0.05 + (enraged ? Math.abs(Math.sin(time * 7)) * 0.14 : 0);
-        if (rig.armL) rig.armL.rotation.x = e.telegraph ? -0.55 : swing * 0.45;
-        if (rig.armR) rig.armR.rotation.x = e.telegraph ? -0.6 : -0.3 + swing * 0.35;
-        if (enraged) scale *= 1.05;
-      }
-
-      if (e.hitFlash > 0) scale *= 1 + (e.hitFlash / 0.16) * 0.07;
-      g.scale.setScalar(scale);
-
-      // Overhead health bar (billboarded separately from the body rotation)
-      const showHp = e.spawnTimer <= 0 && (e.hp < e.maxHp || e.kind === "brute" || e.kind === "foreman");
-      rig.hpGroup.visible = showHp;
-      if (showHp) {
-        rig.hpGroup.position.set(e.x, rig.height * scale + 0.5, e.z);
-        rig.hpGroup.quaternion.copy(this.camera.quaternion);
-        rig.hpGroup.scale.setScalar(e.kind === "foreman" ? 1.5 : e.kind === "brute" ? 1.25 : 1);
-        rig.hpFill.scale.x = clamp(e.hp / e.maxHp, 0.001, 1);
-        const fillMat = rig.hpFill.material as THREE.MeshBasicMaterial;
-        fillMat.color.set(e.enraged ? "#ffd166" : e.kind === "foreman" ? "#ff4b6e" : "#f2543d");
-      }
-
-      // Telegraph danger zone
-      if (e.telegraph) {
-        const tg = e.telegraph;
-        const prog = clamp(1 - tg.timer / Math.max(0.01, tg.duration), 0, 1);
-        this.claimDecal(tg.x, tg.z, tg.radius, "#ff5a4d", tg.radius * (0.2 + 0.8 * prog), 0.16 + 0.16 * prog, 0.9);
-      }
-
-      // Enraged boss gives off embers
-      if (e.kind === "foreman" && e.enraged && e.spawnTimer <= 0) {
-        this.emberTimer += dt;
-        while (this.emberTimer > 0.055) {
-          this.emberTimer -= 0.055;
-          this.emitParticle(
-            e.x + (Math.random() - 0.5) * 2.6,
-            1.2 + Math.random() * 2.4,
-            e.z + (Math.random() - 0.5) * 2.6,
-            (Math.random() - 0.5) * 1.5,
-            1.6 + Math.random() * 2.2,
-            (Math.random() - 0.5) * 1.5,
-            Math.random() < 0.5 ? "#ff6b4a" : "#ffd166",
-            0.4 + Math.random() * 0.3,
-            0.9,
-            -1.5,
-          );
+  private handleEvents(events: GameEvent[], game: Game): void {
+    const px = game.player.x;
+    const pz = game.player.z;
+    for (const ev of events) {
+      switch (ev.type) {
+        case "shot": {
+          const color = tracerColor(ev.archetype, ev.crit, ev.turret);
+          const oy = ev.turret ? 1.05 : 1.42;
+          const ox = ev.x + Math.sin(ev.angle) * (ev.turret ? 0.5 : 1.0);
+          const oz = ev.z + Math.cos(ev.angle) * (ev.turret ? 0.5 : 1.0);
+          const thick = ev.crit ? 0.085 : ev.archetype === "longrifle" ? 0.07 : 0.052;
+          for (let i = 0; i < ev.pellets; i++) {
+            const a = ev.angle + (Math.random() - 0.5) * 2 * ev.spread;
+            const len = Math.min(ev.range, 14 + Math.random() * 8);
+            this.spawnTracer(ox, oy, oz, a, len, color, thick, ev.crit ? 0.11 : 0.08);
+          }
+          this.spawnParticles(ox, oy, oz, ev.archetype === "scattergun" ? 4 : 2, [color, PAPER], {
+            speed: 2.2,
+            size: 0.09,
+            life: 0.16,
+            up: 1.2,
+            gravity: 3,
+            dirX: Math.sin(ev.angle) * 3,
+            dirZ: Math.cos(ev.angle) * 3,
+          });
+          if (!ev.turret) {
+            const kick = ev.archetype === "scattergun" || ev.archetype === "thumper" ? 0.95 : ev.archetype === "longrifle" ? 1 : 0.45;
+            this.recoil = Math.min(1.2, this.recoil + kick);
+          }
+          break;
         }
+        case "kill": {
+          const colors = ENEMY_COLORS[ev.kind];
+          const count = ev.kind === "foreman" ? 56 : ev.kind === "brute" ? 22 : 11;
+          const size = ev.kind === "foreman" ? 0.34 : ev.kind === "brute" ? 0.26 : 0.19;
+          const radius = ev.kind === "foreman" ? 6.5 : ev.kind === "brute" ? 3 : 1.7;
+          const life = ev.kind === "foreman" ? 1.1 : 0.6;
+          this.spawnParticles(ev.x, 1.1, ev.z, count, colors, { speed: ev.kind === "foreman" ? 9 : 6, size, life, up: 4 });
+          this.spawnRing(ev.x, ev.z, colors[0], 0.3, radius, ev.kind === "foreman" ? 0.7 : 0.4);
+          if (ev.kind === "foreman") {
+            this.spawnRing(ev.x, ev.z, PAPER, 0.4, radius * 1.4, 0.85);
+            this.spawnParticles(ev.x, 1.6, ev.z, 24, [AMBER, PAPER], { speed: 12, size: 0.26, life: 0.9, up: 6 });
+            this.shake = Math.min(1.5, this.shake + 1.0);
+          } else if (ev.kind === "brute") {
+            this.shake = Math.min(1.2, this.shake + 0.28);
+          }
+          break;
+        }
+        case "hurt": {
+          this.shake = Math.min(1.3, this.shake + 0.32 + Math.min(0.5, ev.amount * 0.015));
+          this.spawnParticles(ev.x, 1.4, ev.z, ev.fatal ? 18 : 5, [CORAL, "#ff9a7a"], {
+            speed: ev.fatal ? 6 : 3.2,
+            size: 0.14,
+            life: 0.4,
+            up: 2.6,
+          });
+          break;
+        }
+        case "shieldBreak": {
+          this.spawnRing(ev.x, ev.z, SKY, 0.4, 1.8, 0.35, 0.95);
+          this.spawnParticles(ev.x, 1.4, ev.z, 9, [SKY, "#d9f4ff"], { speed: 4, size: 0.13, life: 0.4, up: 2 });
+          break;
+        }
+        case "death": {
+          this.shake = Math.min(1.6, this.shake + 0.85);
+          this.spawnParticles(ev.x, 1.2, ev.z, 26, [this.classColor, CORAL, PAPER], { speed: 6.5, size: 0.2, life: 0.9, up: 4.5 });
+          this.spawnRing(ev.x, ev.z, this.classColor, 0.4, 4.2, 0.7);
+          break;
+        }
+        case "pickup": {
+          const color = ev.kind === "health" ? MINT : ev.kind === "shield" ? SKY : RARITY[ev.rarity ?? "common"].color;
+          this.spawnRing(ev.x, ev.z, color, 0.3, 1.9, 0.4);
+          this.spawnParticles(ev.x, 1.2, ev.z, 8, [color, PAPER], { speed: 2.6, size: 0.12, life: 0.45, up: 2.6 });
+          break;
+        }
+        case "swap": {
+          this.recoil = Math.max(this.recoil, 0.25);
+          break;
+        }
+        case "reloaded": {
+          this.spawnRing(px, pz, PAPER, 0.5, 1.2, 0.22);
+          break;
+        }
+        case "ability": {
+          const cls = CLASSES[ev.classId];
+          if (cls.ability.id === "overdrive") {
+            this.flashBurst(AMBER, 3.2, 0.55);
+            this.spawnParticles(px, 1.3, pz, 18, [AMBER, "#ffd777", PAPER], { speed: 5.5, size: 0.18, life: 0.6, up: 3.5 });
+            this.shake = Math.min(1.2, this.shake + 0.4);
+          } else if (cls.ability.id === "dash") {
+            this.spawnRing(px, pz, cls.accent, 0.3, 1.6, 0.3);
+            this.spawnParticles(px, 1.2, pz, 12, [cls.color, cls.accent, PAPER], { speed: 3.5, size: 0.16, life: 0.4, up: 1.6, gravity: 1 });
+          } else if (cls.ability.id === "turret") {
+            this.spawnRing(px, pz, cls.color, 0.4, 1.8, 0.35);
+            this.spawnParticles(px, 1.2, pz, 10, [cls.color, cls.accent, PAPER], { speed: 3, size: 0.14, life: 0.5, up: 3 });
+          } else {
+            this.spawnParticles(px, 1.3, pz, 20, [SKY, cls.accent, PAPER], { speed: 7, size: 0.18, life: 0.65, up: 2, gravity: 2 });
+            this.spawnRing(px, pz, SKY, 0.6, 2.4, 0.45);
+          }
+          break;
+        }
+        case "explosion": {
+          const color = ev.color ?? "#ffb276";
+          this.spawnRing(ev.x, ev.z, color, 0.4, ev.radius, 0.36);
+          this.spawnRing(ev.x, ev.z, PAPER, 0.2, ev.radius * 0.62, 0.24);
+          this.spawnParticles(ev.x, 0.7, ev.z, 16, [color, "#ffd9a8", "#6b6478"], {
+            speed: ev.radius * 1.4,
+            size: 0.22,
+            life: 0.5,
+            up: 3.8,
+          });
+          const d = Math.hypot(px - ev.x, pz - ev.z);
+          const reach = ev.radius + 8;
+          if (d < reach) this.shake = Math.min(1.3, this.shake + 0.42 * (1 - d / reach));
+          break;
+        }
+        case "slam": {
+          this.spawnRing(ev.x, ev.z, CORAL, 0.4, ev.radius, 0.35);
+          this.spawnRing(ev.x, ev.z, AMBER, 0.2, ev.radius * 0.7, 0.24);
+          this.spawnParticles(ev.x, 0.4, ev.z, 18, ["#e8c08a", "#c98d55", CORAL], {
+            speed: ev.radius * 1.5,
+            size: 0.2,
+            life: 0.55,
+            up: 4.2,
+          });
+          const d = Math.hypot(px - ev.x, pz - ev.z);
+          const reach = ev.radius + 9;
+          if (d < reach) this.shake = Math.min(1.4, this.shake + 0.65 * (1 - d / reach));
+          break;
+        }
+        case "spawn": {
+          this.spawnRing(ev.x, ev.z, "#c9b6ff", 0.3, ev.kind === "foreman" ? 3.4 : 1.25, 0.5);
+          this.spawnParticles(ev.x, 0.5, ev.z, ev.kind === "foreman" ? 22 : 6, ["#c9b6ff", "#8a72d6", PAPER], {
+            speed: 2.6,
+            size: 0.16,
+            life: 0.5,
+            up: 3,
+          });
+          break;
+        }
+        case "levelUp": {
+          this.flashBurst(AMBER, 2.6, 0.5);
+          this.spawnParticles(px, 1.4, pz, 16, [AMBER, "#ffd777", MINT, PAPER], { speed: 4.5, size: 0.16, life: 0.7, up: 5 });
+          break;
+        }
+        case "bossEnrage": {
+          this.spawnRing(ev.x, ev.z, CORAL, 0.8, 5.5, 0.6);
+          this.spawnRing(ev.x, ev.z, AMBER, 0.5, 3.8, 0.45);
+          this.spawnParticles(ev.x, 2.2, ev.z, 30, [AMBER, CORAL, "#6c6690"], { speed: 8, size: 0.26, life: 0.8, up: 5.5 });
+          this.shake = Math.min(1.5, this.shake + 0.7);
+          break;
+        }
+        default:
+          break;
       }
     }
-
-    for (const d of this.decals) {
-      if (!d.used) d.group.visible = false;
-    }
-
-    // Recycle rigs for enemies that are gone
-    for (const [id, view] of this.enemyViews) {
-      if (this.enemySeen.has(id)) continue;
-      const rig = view.rig;
-      rig.group.visible = false;
-      rig.group.removeFromParent();
-      rig.hpGroup.visible = false;
-      rig.hpGroup.removeFromParent();
-      rig.group.scale.setScalar(rig.baseScale);
-      rig.body.position.set(0, 0, 0);
-      rig.body.rotation.set(0, 0, 0);
-      this.enemyPools[view.kind].push(rig);
-      this.enemyViews.delete(id);
-    }
-  }
-
-  // ------------------------------------------------------------------- drops
-
-  private updateDrops(game: Game, time: number): void {
-    this.dropSeen.clear();
-    for (const d of game.drops) {
-      this.dropSeen.add(d.id);
-      let view = this.dropViews.get(d.id);
-      const key = `${d.kind}|${d.weapon?.id ?? ""}`;
-      if (view && view.key !== key) {
-        this.scene.remove(view.rig.group);
-        disposeObject(view.rig.group);
-        this.dropViews.delete(d.id);
-        view = undefined;
-      }
-      if (!view) {
-        const rig = buildDropRig(d.kind, d.weapon?.rarity ?? "common", d.weapon);
-        this.scene.add(rig.group);
-        view = { rig, key };
-        this.dropViews.set(d.id, view);
-      }
-      const rig = view.rig;
-      rig.group.position.set(d.x, 0, d.z);
-      rig.spinner.rotation.y = time * 1.7 + d.id;
-      rig.spinner.position.y = 1.12 + Math.sin(time * 2.6 + d.id) * 0.12;
-      const mat = rig.beam.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.12 + 0.05 * Math.sin(time * 3.4 + d.id);
-      const bs = 1 + 0.06 * Math.sin(time * 3.4 + d.id);
-      rig.beam.scale.set(bs, 1, bs);
-      const expiring = d.life < 6;
-      rig.group.visible = !expiring || Math.floor(time * 8 + d.id) % 2 === 0;
-    }
-
-    for (const [id, view] of this.dropViews) {
-      if (this.dropSeen.has(id)) continue;
-      this.scene.remove(view.rig.group);
-      disposeObject(view.rig.group);
-      this.dropViews.delete(id);
-    }
-  }
-
-  // ------------------------------------------------------------------- shots
-
-  private updateShots(game: Game, time: number): void {
-    let n = 0;
-    for (const s of game.shots) {
-      if (n >= this.orbs.length) break;
-      const orb = this.orbs[n++];
-      orb.mesh.visible = true;
-      orb.mesh.position.set(s.x, 0.95 + Math.sin(time * 7 + s.id) * 0.07, s.z);
-      orb.mesh.rotation.y = time * 5 + s.id;
-      const sc = (s.kind === "foreman" ? 1.25 : 1) * (1 + Math.sin(time * 12 + s.id) * 0.07);
-      orb.mesh.scale.setScalar(sc);
-      orb.mat.color.set(s.kind === "foreman" ? "#ff4b6e" : "#ffb347");
-    }
-    for (let i = n; i < this.orbs.length; i++) this.orbs[i].mesh.visible = false;
-  }
-
-  // ------------------------------------------------------------------ turret
-
-  private updateTurret(game: Game, time: number): void {
-    const t = game.turret;
-    if (!t) {
-      this.turretRig.group.visible = false;
-      return;
-    }
-    const remain = t.time / Math.max(0.01, t.maxTime);
-    const blink = remain < 0.16 && Math.floor(time * 10) % 2 === 0;
-    this.turretRig.group.visible = !blink;
-    this.turretRig.group.position.set(t.x, 0, t.z);
-    this.turretRig.group.rotation.y = t.angle;
-    this.turretRig.head.position.z = -t.recoil * 0.16;
-    this.turretRig.glow.scale.setScalar(1 + 0.2 * Math.sin(time * 9));
-  }
-
-  // ------------------------------------------------------------------ camera
-
-  private updateCamera(game: Game, dt: number, time: number): void {
-    const p = game.player;
-    const aspect = this.width / this.height;
-    let distScale: number;
-    if (aspect >= 1.6) distScale = 1;
-    else if (aspect >= 1) distScale = 1 + (1.6 - aspect) * 0.1;
-    else distScale = clamp(1.08 + (1 - aspect) * 0.95, 1.08, 1.8);
-
-    const camHeight = 22.5 * distScale;
-    const camBack = 19.5 * distScale;
-
-    const lead = p.alive ? 1.6 : 0;
-    const dirX = Math.sin(p.angle);
-    const dirZ = Math.cos(p.angle);
-
-    this.tmpA.set(p.x * 0.86, camHeight, p.z * 0.86 + camBack);
-    this.tmpB.set(p.x * 0.92 + dirX * lead, 0.85, p.z * 0.92 + dirZ * lead);
-
-    if (this.camInit) {
-      const k = 1 - Math.exp(-6 * dt);
-      this.camPos.lerp(this.tmpA, k);
-      this.camLook.lerp(this.tmpB, k);
-    } else {
-      this.camInit = true;
-      this.camPos.copy(this.tmpA);
-      this.camLook.copy(this.tmpB);
-    }
-
-    this.shake = Math.max(0, this.shake - dt * 2.6);
-    const sh = this.shake * this.shake;
-    const sx = Math.sin(time * 131) * sh * 0.42;
-    const sy = Math.cos(time * 149) * sh * 0.3;
-    const sz = Math.sin(time * 113) * sh * 0.36;
-
-    this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z + sz);
-    this.camera.lookAt(this.camLook.x + sx * 0.6, this.camLook.y + sy * 0.5, this.camLook.z + sz * 0.6);
-
-    // 3D aim reticle
-    const show = this.reticleActive && p.alive;
-    this.reticle.visible = show;
-    if (show) this.reticle.position.set(this.aimPoint.x, 0.07, this.aimPoint.z);
   }
 
   dispose(): void {
-    for (const view of this.enemyViews.values()) {
-      disposeObject(view.rig.group);
-    }
-    for (const pool of Object.values(this.enemyPools)) {
-      for (const rig of pool) disposeObject(rig.group);
-    }
-    for (const view of this.dropViews.values()) {
-      disposeObject(view.rig.group);
-    }
-    disposeObject(this.hero.group);
-    disposeObject(this.turretRig.group);
     this.arena.dispose();
+    disposeObject(this.scene);
+    disposeKit();
+    this.enemyViews.clear();
+    this.drops.clear();
     this.renderer.dispose();
   }
 }

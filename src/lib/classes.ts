@@ -1,140 +1,141 @@
-import { AMBER, CORAL, TEAL, VIOLET } from "@/lib/palette";
+import { AMBER, CORAL, TEAL, VIOLET } from "./palette";
 
 export type ClassId = "bolt" | "vex" | "bram" | "sable";
-export type AbilityId = "turret" | "dash" | "rampage" | "aegis";
+
+export type AbilityId = "turret" | "dash" | "overdrive" | "aegis";
 
 export interface HeroClass {
   id: ClassId;
   name: string;
-  role: string;
-  tagline: string;
+  title: string;
   blurb: string;
-  /** Primary body color used by models, rings, and UI accents. */
   color: string;
-  /** Secondary / trim color. */
-  trim: string;
-  /** Skin / armor accent color. */
   accent: string;
-  maxHp: number;
-  maxShield: number;
+  hp: number;
+  shield: number;
+  moveSpeed: number;
+  damageMult: number;
+  fireRateMult: number;
   shieldRegen: number;
   shieldDelay: number;
-  moveSpeed: number;
-  ability: {
-    id: AbilityId;
-    name: string;
-    cooldown: number;
-    duration: number;
-    desc: string;
-  };
-  passive: { name: string; desc: string };
-  stats: { power: number; speed: number; armor: number };
+  damageResist: number;
+  critChance: number;
+  ability: { id: AbilityId; name: string; desc: string; cooldown: number };
+  passive: string;
+  /** Display-only pentagon-ish stats, 1..5. */
+  stats: { power: number; speed: number; defense: number; tech: number };
 }
 
-export const CLASSES: Record<ClassId, HeroClass> = {
-  bolt: {
+export const CLASS_LIST: HeroClass[] = [
+  {
     id: "bolt",
-    name: "BOLT",
-    role: "Field Engineer",
-    tagline: "Deploy the turret. Hold the line.",
-    blurb:
-      "A wiry scrapyard mechanic who never fights alone. Bolt drops an auto-targeting arc turret that keeps chewing through scrap while he repositions.",
+    name: "Bolt",
+    title: "Sentry Tinkerer",
+    blurb: "Drops a chatty auto-turret and lets it do the loud part of the job.",
     color: TEAL,
-    trim: "#0c6e66",
-    accent: AMBER,
-    maxHp: 100,
-    maxShield: 55,
-    shieldRegen: 16,
-    shieldDelay: 4.0,
+    accent: "#5fe0d6",
+    hp: 100,
+    shield: 60,
     moveSpeed: 7.4,
-    ability: {
-      id: "turret",
-      name: "Arc Turret",
-      cooldown: 15,
-      duration: 12,
-      desc: "Deploy a turret for 12s. It auto-fires at the nearest hostile for heavy arc damage.",
-    },
-    passive: { name: "Quick Hands", desc: "Reloads 15% faster than the rest of the crew." },
-    stats: { power: 3, speed: 4, armor: 2 },
-  },
-  vex: {
-    id: "vex",
-    name: "VEX",
-    role: "Phase Runner",
-    tagline: "Blink through danger. Make the next shot hurt.",
-    blurb:
-      "A coral-hooded cutpurse with a stolen phase rig. Vex dashes through anything unharmed and turns her next few seconds of fire into guaranteed criticals.",
-    color: CORAL,
-    trim: "#8f2a1b",
-    accent: "#ffd166",
-    maxHp: 90,
-    maxShield: 60,
+    damageMult: 1,
+    fireRateMult: 1.05,
     shieldRegen: 16,
     shieldDelay: 3.6,
-    moveSpeed: 8.1,
+    damageResist: 0,
+    critChance: 0.12,
+    ability: {
+      id: "turret",
+      name: "Sentry Pod",
+      desc: "Deploys a turret that fires for 8s.",
+      cooldown: 12,
+    },
+    passive: "Sentry Pod cooldown ticks 15% faster.",
+    stats: { power: 3, speed: 3, defense: 3, tech: 5 },
+  },
+  {
+    id: "vex",
+    name: "Vex",
+    title: "Slipstream Duelist",
+    blurb: "Blink through danger and line up one guaranteed, very rude crit.",
+    color: CORAL,
+    accent: "#ff9478",
+    hp: 90,
+    shield: 70,
+    moveSpeed: 8.6,
+    damageMult: 1.08,
+    fireRateMult: 1.12,
+    shieldRegen: 18,
+    shieldDelay: 3.2,
+    damageResist: 0,
+    critChance: 0.2,
     ability: {
       id: "dash",
-      name: "Phase Dash",
-      cooldown: 4.5,
-      duration: 0.18,
-      desc: "Dash a short distance, ignoring all damage. For 2.2s after, every shot you fire is a guaranteed critical hit.",
+      name: "Slip Dash",
+      desc: "Dash through danger. Your next shot is a crit.",
+      cooldown: 6,
     },
-    passive: { name: "Glass Edge", desc: "Critical hits deal 2.1x damage instead of 2x, and she moves fastest of the crew." },
-    stats: { power: 4, speed: 5, armor: 1 },
+    passive: "Slip Dash cooldown ticks 15% faster while moving.",
+    stats: { power: 4, speed: 5, defense: 2, tech: 3 },
   },
-  bram: {
+  {
     id: "bram",
-    name: "BRAM",
-    role: "Breaker",
-    tagline: "Get angry. Get even. Get paid.",
-    blurb:
-      "A walking demolition crew in amber plate. Bram carries extra health and can fly into a Rampage: faster trigger, tougher hide, and constant regeneration.",
+    name: "Bram",
+    title: "Yard-Market Bruiser",
+    blurb: "Wide, loud and hard to dent. Overdrive turns him into a one-man wrecking crew.",
     color: AMBER,
-    trim: "#8a5410",
-    accent: "#2fbf71",
-    maxHp: 145,
-    maxShield: 45,
-    shieldRegen: 14,
-    shieldDelay: 4.2,
+    accent: "#ffd777",
+    hp: 135,
+    shield: 40,
     moveSpeed: 7.0,
+    damageMult: 1,
+    fireRateMult: 0.94,
+    shieldRegen: 12,
+    shieldDelay: 4.2,
+    damageResist: 0.2,
+    critChance: 0.1,
     ability: {
-      id: "rampage",
-      name: "Rampage",
-      cooldown: 19,
-      duration: 9,
-      desc: "For 9s: +35% fire rate, +15% damage, 35% less damage taken, and regenerate 4 HP per second.",
+      id: "overdrive",
+      name: "Overdrive",
+      desc: "5s of +50% fire rate, +25% damage and 25% damage resist.",
+      cooldown: 16,
     },
-    passive: { name: "Thick Plate", desc: "Big health pool and 26% slower shield recharge delay." },
-    stats: { power: 4, speed: 2, armor: 5 },
+    passive: "Takes 20% less damage all the time.",
+    stats: { power: 3, speed: 2, defense: 5, tech: 2 },
   },
-  sable: {
+  {
     id: "sable",
-    name: "SABLE",
-    role: "Aegis Warden",
-    tagline: "The shield is the weapon.",
-    blurb:
-      "A violet sentinel with a fast-recharging barrier. Sable can pulse her shield back to full and blast everything nearby off its feet in one move.",
+    name: "Sable",
+    title: "Aegis Caster",
+    blurb: "Slings long-range bolts and resets the fight with a shield shockwave.",
     color: VIOLET,
-    trim: "#3b2f9e",
-    accent: "#3ee0c0",
-    maxHp: 100,
-    maxShield: 80,
-    shieldRegen: 26,
-    shieldDelay: 2.4,
-    moveSpeed: 7.3,
+    accent: "#b9a2ff",
+    hp: 85,
+    shield: 95,
+    moveSpeed: 7.8,
+    damageMult: 1.05,
+    fireRateMult: 1,
+    shieldRegen: 24,
+    shieldDelay: 2.8,
+    damageResist: 0,
+    critChance: 0.16,
     ability: {
       id: "aegis",
       name: "Aegis Pulse",
-      cooldown: 13,
-      duration: 0,
-      desc: "Instantly refill your shield and detonate a shockwave, damaging and knocking back everything within 7m.",
+      desc: "Refill shields, go briefly invulnerable and blast nearby enemies away.",
+      cooldown: 14,
     },
-    passive: { name: "Fast Barrier", desc: "Shield starts recharging after only 2.4s and refills much faster." },
-    stats: { power: 3, speed: 3, armor: 4 },
+    passive: "Shields recharge 20% faster.",
+    stats: { power: 4, speed: 3, defense: 4, tech: 4 },
   },
-};
+];
 
-export const CLASS_LIST: HeroClass[] = [CLASSES.bolt, CLASSES.vex, CLASSES.bram, CLASSES.sable];
+export const CLASSES: Record<ClassId, HeroClass> = CLASS_LIST.reduce(
+  (acc, c) => {
+    acc[c.id] = c;
+    return acc;
+  },
+  {} as Record<ClassId, HeroClass>,
+);
 
 export function isClassId(value: string | undefined): value is ClassId {
   return value === "bolt" || value === "vex" || value === "bram" || value === "sable";
