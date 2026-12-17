@@ -365,6 +365,8 @@ export class Game {
   score = 0;
   banner: Banner | null = null;
   bannerTimer = 0;
+  cache: ScrapCache | null = null;
+  private cacheDelay = 0.6;
   private spawnQueue: { kind: EnemyKind; delay: number }[] = [];
   private nextId = 1;
   private bannerSeq = 1;
@@ -393,6 +395,8 @@ export class Game {
     this.score = 0;
     this.banner = null;
     this.bannerTimer = 0;
+    this.cache = null;
+    this.cacheDelay = 0.6;
     this.spawnQueue = [];
     this.nextId = 1;
     this.player = {
@@ -460,6 +464,7 @@ export class Game {
     this.updateEnemies(dt);
     this.updateShots(dt);
     this.updateDrops(dt);
+    this.updateCache(dt);
     if (this.player.alive) this.updateWaves(dt);
 
     this.enemies = this.enemies.filter((e) => !e.dead);
@@ -547,12 +552,9 @@ export class Game {
     p.knockX *= Math.exp(-8 * dt);
     p.knockZ *= Math.exp(-8 * dt);
 
-    const d = Math.hypot(p.x, p.z);
-    const maxR = ARENA_RADIUS - PLAYER_RADIUS;
-    if (d > maxR) {
-      p.x *= maxR / d;
-      p.z *= maxR / d;
-    }
+    const safe = this.constrain(p.x, p.z, PLAYER_RADIUS);
+    p.x = safe.x;
+    p.z = safe.z;
 
     if (this.input.firing) this.tryFire();
   }
@@ -604,8 +606,7 @@ export class Game {
       const a = p.angle + spread;
       const dx = Math.sin(a);
       const dz = Math.cos(a);
-      const rayWall = this.rayToWall(p.x, p.z, dx, dz);
-      const range = Math.min(w.range, rayWall);
+      const range = this.castRay(p.x, p.z, dx, dz, w.range);
 
       const hits: { enemy: Enemy; t: number }[] = [];
       for (const e of this.enemies) {
@@ -680,6 +681,148 @@ export class Game {
     const disc = b * b - c;
     if (disc < 0) return 0;
     return Math.max(0, -b + Math.sqrt(disc));
+  }
+
+  /** Distance to the first thing a bullet hits: cover, then the arena wall. */
+  private castRay(ox: number, oz: number, dx: number, dz: number, maxRange: number): number {
+    let range = Math.min(maxRange, this.rayToWall(ox, oz, dx, dz));
+    for (const o of ARENA_OBSTACLES) {
+      const cx = ox - o.x;
+      const cz = oz - o.z;
+      const b = cx * dx + cz * dz;
+      const c = cx * cx + cz * cz - o.radius * o.radius;
+      if (c < 0) continue;
+      const disc = b * b - c;
+      if (disc < 0) continue;
+      const t = -b - Math.sqrt(disc);
+      if (t > 0 && t < range) range = t;
+    }
+    return range;
+  }
+
+  /** Push a body out of cover and keep it inside the yard wall. */
+  private constrain(x: number, z: number, radius: number): { x: number; z: number } {
+    let pos = pushOutOfObstacles(x, z, radius);
+    const maxR = ARENA_RADIUS - radius;
+    const d = Math.hypot(pos.x, pos.z);
+    if (d > maxR) {
+      pos = { x: (pos.x * maxR) / d, z: (pos.z * maxR) / d };
+      pos = pushOutOfObstacles(pos.x, pos.z, radius);
+    }
+    return pos;
+  }
+
+  /** Random open ground a short trek from the player (used for weapon drops). */
+  private pickOpenPoint(minD: number, maxD: number): { x: number; z: number } {
+    const p = this.player;
+    for (let i = 0; i < 26; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = minD + this.rng() * Math.max(0.01, maxD - minD);
+      const x = p.x + Math.sin(a) * r;
+      const z = p.z + Math.cos(a) * r;
+      if (Math.hypot(x, z) > ARENA_RADIUS - 2.5) continue;
+      if (!isObstacleFree(x, z, 1.6)) continue;
+      return { x, z };
+    }
+    return this.constrain(p.x + (this.rng() - 0.5) * 4, p.z + (this.rng() - 0.5) * 4, 1.2);
+  }
+
+  /** Bend a desired velocity around cover so enemies slide past obstacles instead of grinding on them. */
+  private avoidObstacles(
+    x: number,
+    z: number,
+    vx: number,
+    vz: number,
+    radius: number,
+    id: number,
+  ): [number, number] {
+    const speed = Math.hypot(vx, vz);
+    if (speed < 0.01) return [vx, vz];
+    const ux = vx / speed;
+    const uz = vz / speed;
+    let ax = 0;
+    let az = 0;
+    for (const o of ARENA_OBSTACLES) {
+      const dx = o.x - x;
+      const dz = o.z - z;
+      const sum = o.radius + radius;
+      const ahead = dx * ux + dz * uz;
+      if (ahead <= 0 || ahead > sum + 2.2) continue;
+      const lat = dz * ux - dx * uz;
+      if (Math.abs(lat) > sum + 0.35) continue;
+      const side = lat > 0.05 ? -1 : lat < -0.05 ? 1 : id % 2 === 0 ? 1 : -1;
+      const urgency = 1 - clamp(ahead / (sum + 2.2), 0, 1);
+      const awayLen = Math.hypot(dx, dz) || 1;
+      ax += (-dx / awayLen) * urgency * 1.8 + -uz * side * (0.9 + urgency);
+      az += (-dz / awayLen) * urgency * 1.8 + ux * side * (0.9 + urgency);
+    }
+    if (ax === 0 && az === 0) return [vx, vz];
+    const nx = ux + ax;
+    const nz = uz + az;
+    const nlen = Math.hypot(nx, nz) || 1;
+    return [(nx / nlen) * speed, (nz / nlen) * speed];
+  }
+
+  // ---------------------------------------------------------- scrap caches
+
+  private updateCache(dt: number): void {
+    const p = this.player;
+    if (this.cache) {
+      this.cache.time -= dt;
+      if (this.cache.time <= 0) {
+        this.cache = null;
+        this.cacheDelay = 3;
+        return;
+      }
+      if (Math.hypot(p.x - this.cache.x, p.z - this.cache.z) < PLAYER_RADIUS + 1.5) {
+        const bonus = 80 + this.wave * 30;
+        const gain = Math.max(1, Math.round(p.maxHp * 0.06));
+        this.score += bonus;
+        this.addXp(22 + this.wave * 5);
+        p.maxHp += gain;
+        p.hp = Math.min(p.maxHp, p.hp + gain);
+        this.events.push({ type: "cache", x: this.cache.x, z: this.cache.z, bonus });
+        this.showBanner("CACHE GRABBED", `+${bonus} scrap points · +6% max HP`, "good", 2.0);
+        this.cache = null;
+        this.cacheDelay = 5;
+      }
+      return;
+    }
+    this.cacheDelay -= dt;
+    if (this.cacheDelay <= 0) this.spawnCache();
+  }
+
+  private spawnCache(): void {
+    const p = this.player;
+    let spot: { x: number; z: number } | null = null;
+    for (let i = 0; i < 40; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = 13 + this.rng() * 17;
+      const x = Math.sin(a) * r;
+      const z = Math.cos(a) * r;
+      if (!isObstacleFree(x, z, 2.2)) continue;
+      if (Math.hypot(x - p.x, z - p.z) < 12) continue;
+      spot = { x, z };
+      break;
+    }
+    if (!spot) {
+      for (let i = 0; i < 30; i++) {
+        const a = Math.atan2(p.z, p.x) + Math.PI + (this.rng() - 0.5) * 1.6;
+        const r = 10 + this.rng() * 14;
+        const x = p.x + Math.sin(a) * r;
+        const z = p.z + Math.cos(a) * r;
+        if (Math.hypot(x, z) > ARENA_RADIUS - 3) continue;
+        if (!isObstacleFree(x, z, 2.0)) continue;
+        spot = { x, z };
+        break;
+      }
+    }
+    if (!spot) {
+      this.cacheDelay = 0.5;
+      return;
+    }
+    this.cache = { x: spot.x, z: spot.z, time: CACHE_TIME, maxTime: CACHE_TIME };
+    this.events.push({ type: "cacheSpawn", x: spot.x, z: spot.z });
   }
 
   private damageEnemy(e: Enemy, amount: number, crit: boolean, dirX: number, dirZ: number, knock: number): void {
@@ -777,9 +920,8 @@ export class Game {
 
     switch (cls.ability.id) {
       case "turret": {
-        const tx = clamp(p.x + Math.sin(p.angle) * 1.5, -ARENA_RADIUS + 1, ARENA_RADIUS - 1);
-        const tz = clamp(p.z + Math.cos(p.angle) * 1.5, -ARENA_RADIUS + 1, ARENA_RADIUS - 1);
-        this.turret = { x: tx, z: tz, angle: p.angle, time: cls.ability.duration, maxTime: cls.ability.duration, fireTimer: 0.2, recoil: 0 };
+        const spot = this.constrain(p.x + Math.sin(p.angle) * 1.5, p.z + Math.cos(p.angle) * 1.5, 0.6);
+        this.turret = { x: spot.x, z: spot.z, angle: p.angle, time: cls.ability.duration, maxTime: cls.ability.duration, fireTimer: 0.2, recoil: 0 };
         p.abilityTimer = cls.ability.duration;
         break;
       }
@@ -839,7 +981,7 @@ export class Game {
     t.time -= dt;
     t.fireTimer -= dt;
     if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 8);
-    const target = this.nearestEnemy(t.x, t.z, 18);
+    const target = this.nearestEnemy(t.x, t.z, 22, true);
     if (target) {
       t.angle = Math.atan2(target.x - t.x, target.z - t.z);
       if (t.fireTimer <= 0) {
@@ -927,7 +1069,7 @@ export class Game {
             }
             tvx += -nz * e.strafe * speed * 0.65;
             tvz += nx * e.strafe * speed * 0.65;
-            if (dist < 18 && e.fireTimer <= 0) {
+            if (dist < 18 && e.fireTimer <= 0 && !segmentBlocked(e.x, e.z, p.x, p.z)) {
               this.spawnShot(e.x, e.z, nx, nz, 10.5, e.damage, "gunner");
               e.fireTimer = Math.max(1.05, 1.9 - this.wave * 0.035);
             }
@@ -963,6 +1105,10 @@ export class Game {
         }
       }
 
+      const steered = this.avoidObstacles(e.x, e.z, tvx, tvz, e.radius + 0.15, e.id);
+      tvx = steered[0];
+      tvz = steered[1];
+
       const k = 1 - Math.exp(-10 * dt);
       e.vx += (tvx - e.vx) * k;
       e.vz += (tvz - e.vz) * k;
@@ -971,12 +1117,9 @@ export class Game {
       e.kx *= Math.exp(-9 * dt);
       e.kz *= Math.exp(-9 * dt);
 
-      const d = Math.hypot(e.x, e.z);
-      const maxR = ARENA_RADIUS - e.radius - 0.2;
-      if (d > maxR) {
-        e.x *= maxR / d;
-        e.z *= maxR / d;
-      }
+      const safe = this.constrain(e.x, e.z, e.radius + 0.1);
+      e.x = safe.x;
+      e.z = safe.z;
     }
 
     // Soft separation so the crowd does not stack into one blob.
@@ -1002,6 +1145,14 @@ export class Game {
           b.z += nz * push * bw * 2;
         }
       }
+    }
+
+    // Separation can shove bodies back into cover — settle them one last time.
+    for (const e of this.enemies) {
+      if (e.dead || e.spawnTimer > 0) continue;
+      const safe = this.constrain(e.x, e.z, e.radius + 0.1);
+      e.x = safe.x;
+      e.z = safe.z;
     }
   }
 
@@ -1072,6 +1223,11 @@ export class Game {
         s.dead = true;
         continue;
       }
+      if (!isObstacleFree(s.x, s.z, 0.05)) {
+        s.dead = true;
+        this.events.push({ type: "impact", x: s.x, z: s.z });
+        continue;
+      }
       if (p.alive && Math.hypot(s.x - p.x, s.z - p.z) < s.radius + PLAYER_RADIUS) {
         this.hurtPlayer(s.damage, s.x, s.z, 4);
         s.dead = true;
@@ -1080,18 +1236,29 @@ export class Game {
     this.shots = this.shots.filter((s) => !s.dead);
   }
 
-  nearestEnemy(x: number, z: number, maxDist: number): Enemy | null {
+  nearestEnemy(x: number, z: number, maxDist: number, requireLos = false): Enemy | null {
     let best: Enemy | null = null;
     let bestD = maxDist;
+    let fallback: Enemy | null = null;
+    let fallbackD = maxDist;
     for (const e of this.enemies) {
       if (e.dead || e.spawnTimer > 0) continue;
       const d = Math.hypot(e.x - x, e.z - z);
+      if (d >= maxDist) continue;
+      if (segmentBlocked(x, z, e.x, e.z)) {
+        if (d < fallbackD) {
+          fallbackD = d;
+          fallback = e;
+        }
+        continue;
+      }
       if (d < bestD) {
         bestD = d;
         best = e;
       }
     }
-    return best;
+    if (best) return best;
+    return requireLos ? null : fallback;
   }
 
   // ------------------------------------------------------------- waves/loot
@@ -1108,10 +1275,10 @@ export class Game {
       head.delay -= dt;
       const alive = this.enemies.filter((e) => !e.dead).length;
       const bossWave = this.wave % BOSS_EVERY === 0;
-      const cap = bossWave ? 9 : Math.min(14, 7 + Math.floor(this.wave / 2));
+      const cap = bossWave ? 10 : Math.min(16, 8 + Math.floor(this.wave / 2));
       if (head.delay <= 0 && alive < cap) {
         this.spawnQueue.shift();
-        const pos = this.pickSpawnPoint(head.kind === "foreman" ? 15 : 7);
+        const pos = this.pickSpawnPoint(head.kind);
         this.spawnEnemy(head.kind, pos.x, pos.z);
       }
     }
@@ -1144,15 +1311,13 @@ export class Game {
     this.showBanner(`WAVE ${this.wave} CLEAR`, `+${bonus} scrap points · patch-up +12% HP`, "good", 2.0);
 
     // Reward drops: a patch-up kit and a freshly rolled weapon.
-    const hx = clamp(p.x + (this.rng() - 0.5) * 4, -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
-    const hz = clamp(p.z + (this.rng() - 0.5) * 4, -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
-    this.spawnDrop("health", hx, hz);
-    const wa = this.rng() * Math.PI * 2;
-    const wr = 5 + this.rng() * 7;
+    const patch = this.constrain(p.x + (this.rng() - 0.5) * 4, p.z + (this.rng() - 0.5) * 4, 1.0);
+    this.spawnDrop("health", patch.x, patch.z);
+    const open = this.pickOpenPoint(7, 15);
     const weapon = rollWeapon(Math.max(1, this.wave), this.rng, {
       minRarity: this.wave >= 9 ? "uncommon" : undefined,
     });
-    this.spawnWeaponDrop(weapon, Math.sin(wa) * wr, Math.cos(wa) * wr);
+    this.spawnWeaponDrop(weapon, open.x, open.z);
 
     this.waveState = "prep";
     this.intermission = 3.2;
@@ -1160,7 +1325,7 @@ export class Game {
 
   private buildQueue(boss: boolean): { kind: EnemyKind; delay: number }[] {
     if (boss) return [{ kind: "foreman", delay: 1.1 }];
-    let budget = 5 + this.wave * 2.2;
+    let budget = 6 + this.wave * 2.3;
     const queue: { kind: EnemyKind; delay: number }[] = [];
     const choices: { kind: EnemyKind; cost: number; weight: number }[] = [
       { kind: "scrapper", cost: 1, weight: 3 },
@@ -1169,7 +1334,7 @@ export class Game {
     if (this.wave >= 3) choices.push({ kind: "brute", cost: 3.3, weight: 1.0 });
     if (this.wave >= 5) choices[0].weight = 2.2;
 
-    while (budget > 0.6 && queue.length < 26) {
+    while (budget > 0.6 && queue.length < 34) {
       const total = choices.reduce((a, c) => a + c.weight, 0);
       let r = this.rng() * total;
       let pick = choices[0];
@@ -1184,23 +1349,45 @@ export class Game {
         pick = choices[0];
       }
       budget -= pick.cost;
-      queue.push({ kind: pick.kind, delay: queue.length === 0 ? 0.55 : 0.4 + this.rng() * 0.35 });
+      queue.push({ kind: pick.kind, delay: queue.length === 0 ? 0.55 : 0.32 + this.rng() * 0.3 });
     }
     return queue;
   }
 
-  private pickSpawnPoint(minDistFromPlayer: number): { x: number; z: number } {
+  /** Ring around the player so hostiles always come from somewhere nearby but off-screen. */
+  private pickSpawnPoint(kind: EnemyKind): { x: number; z: number } {
     const p = this.player;
-    const radius = ARENA_RADIUS - 1.8;
-    for (let i = 0; i < 14; i++) {
+    const boss = kind === "foreman";
+    const minD = boss ? 14 : 11;
+    const maxD = boss ? 20 : 22;
+    const maxR = ARENA_RADIUS - 3.5;
+    for (let i = 0; i < 26; i++) {
       const a = this.rng() * Math.PI * 2;
-      const r = radius * (0.86 + this.rng() * 0.14);
-      const x = Math.sin(a) * r;
-      const z = Math.cos(a) * r;
-      if (Math.hypot(x - p.x, z - p.z) >= minDistFromPlayer) return { x, z };
+      const r = minD + this.rng() * (maxD - minD);
+      let x = p.x + Math.sin(a) * r;
+      let z = p.z + Math.cos(a) * r;
+      const d = Math.hypot(x, z);
+      if (d > maxR) {
+        x *= maxR / d;
+        z *= maxR / d;
+      }
+      if (Math.hypot(x - p.x, z - p.z) < minD * 0.7) continue;
+      if (!isObstacleFree(x, z, 2.4)) continue;
+      return { x, z };
     }
-    const a = Math.atan2(p.z, p.x) + Math.PI + (this.rng() - 0.5) * 0.8;
-    return { x: Math.sin(a) * radius, z: Math.cos(a) * radius };
+    // Fallback: farthest clean point on a ring around the player.
+    let best = this.constrain(p.x + minD, p.z, 1.2);
+    let bestD = Math.hypot(best.x - p.x, best.z - p.z);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + this.rng() * 0.4;
+      const cand = this.constrain(p.x + Math.sin(a) * maxD, p.z + Math.cos(a) * maxD, 1.2);
+      const dd = Math.hypot(cand.x - p.x, cand.z - p.z);
+      if (dd > bestD) {
+        best = cand;
+        bestD = dd;
+      }
+    }
+    return best;
   }
 
   private spawnEnemy(kind: EnemyKind, x: number, z: number, spawnDelay = 0.9): Enemy {
@@ -1210,12 +1397,9 @@ export class Game {
       ? def.hp * (1 + Math.max(0, this.wave - BOSS_EVERY) * 0.24)
       : def.hp * (1 + Math.max(0, this.wave - 1) * 0.15);
     const dmgScale = 1 + Math.max(0, this.wave - 1) * 0.07;
-    const r = ARENA_RADIUS - 2.5;
-    const d = Math.hypot(x, z);
-    if (d > r) {
-      x *= r / d;
-      z *= r / d;
-    }
+    const safe = this.constrain(x, z, def.radius + 0.3);
+    x = safe.x;
+    z = safe.z;
     const e: Enemy = {
       id: this.nextId++,
       kind,
@@ -1269,12 +1453,9 @@ export class Game {
   }
 
   private spawnDrop(kind: DropKind, x: number, z: number): Drop {
-    const max = ARENA_RADIUS - 1.4;
-    const d = Math.hypot(x, z);
-    if (d > max) {
-      x *= max / d;
-      z *= max / d;
-    }
+    const safe = this.constrain(x, z, 0.9);
+    x = safe.x;
+    z = safe.z;
     const life = kind === "weapon" ? 45 : 30;
     const drop: Drop = {
       id: this.nextId++,
@@ -1465,6 +1646,20 @@ export class Game {
       kills: this.kills,
       time: this.time,
       alive: p.alive,
+      playerPos: { x: p.x, z: p.z, angle: p.angle },
+      blips: this.radarBlips(),
+      cache: this.cache ? { ...this.cache } : null,
     };
+  }
+
+  private radarBlips(): RadarBlip[] {
+    const blips: RadarBlip[] = [];
+    for (const e of this.enemies) {
+      if (!e.dead) blips.push({ x: e.x, z: e.z, kind: e.kind });
+    }
+    for (const d of this.drops) {
+      if (!d.taken) blips.push({ x: d.x, z: d.z, kind: d.kind });
+    }
+    return blips;
   }
 }

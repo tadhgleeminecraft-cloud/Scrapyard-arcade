@@ -21,6 +21,7 @@ import { getClass, type ClassId } from "@/lib/classes";
 import { ARCHETYPES, MODS, RARITY } from "@/lib/loot";
 import { formatClock, formatNumber } from "@/lib/palette";
 import { cn } from "@/lib/utils";
+import MiniRadar from "@/components/MiniRadar";
 
 export interface GameHudProps {
   hud: HudSnapshot;
@@ -250,6 +251,9 @@ const GameHud = ({
           </div>
         )}
       </div>
+
+      {/* Yard radar */}
+      <MiniRadar hud={hud} />
 
       {/* Banner */}
       {banner && (

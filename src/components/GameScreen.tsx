@@ -494,14 +494,16 @@ const GameScreen = ({ classId }: GameScreenProps) => {
               <>
                 Left thumb <span className="text-ink">move</span> · aim + fire are{" "}
                 <span className="text-ink">automatic</span> · buttons for ability, reload, swap · walk over
-                health and shield pickups
+                health and shield pickups · <span className="text-ink">cover blocks shots</span> · radar
+                pings <span className="text-ink">amber caches</span> before they time out
               </>
             ) : (
               <>
                 <span className="text-ink">WASD</span> move · <span className="text-ink">mouse</span> aim,
                 hold to fire · <span className="text-ink">Space</span> ability ·{" "}
                 <span className="text-ink">R</span> reload · <span className="text-ink">Q</span> swap ·{" "}
-                <span className="text-ink">E</span> grab loot
+                <span className="text-ink">E</span> grab loot · <span className="text-ink">cover blocks shots</span>{" "}
+                · radar pings <span className="text-ink">amber caches</span> before they time out
               </>
             )}
           </div>

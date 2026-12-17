@@ -7,18 +7,20 @@ import { buildArena, type Arena } from "@/game/arena";
 import {
   FX_GEO,
   INK_MAT,
+  buildCacheRig,
   buildDropRig,
   buildEnemy,
   buildHero,
   buildTurret,
   buildWeaponModel,
   disposeObject,
+  type CacheRig,
   type DropRig,
   type EnemyRig,
   type HeroRig,
   type TurretRig,
 } from "@/game/models";
-import type { DropKind, EnemyKind, Game, GameEvent } from "@/game/world";
+import { ARENA_RADIUS, type DropKind, type EnemyKind, type Game, type GameEvent } from "@/game/world";
 import { getClass, type ClassId } from "@/lib/classes";
 import { RARITY } from "@/lib/loot";
 
@@ -154,6 +156,7 @@ export class GameRenderer {
   private readonly enemySeen = new Set<number>();
   private readonly dropViews = new Map<number, DropView>();
   private readonly dropSeen = new Set<number>();
+  private readonly cacheRig: CacheRig;
   private readonly turretRig: TurretRig;
   private emberTimer = 0;
 
@@ -176,7 +179,7 @@ export class GameRenderer {
     this.renderer.toneMapping = THREE.NoToneMapping;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 320);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 620);
 
     this.arena = buildArena(this.scene);
 
@@ -318,6 +321,11 @@ export class GameRenderer {
     this.turretRig = buildTurret(this.classColor);
     this.turretRig.group.visible = false;
     this.scene.add(this.turretRig.group);
+
+    // Roaming scrap cache beacon
+    this.cacheRig = buildCacheRig();
+    this.cacheRig.group.visible = false;
+    this.scene.add(this.cacheRig.group);
   }
 
   resize(width: number, height: number): void {
@@ -342,8 +350,9 @@ export class GameRenderer {
       this.reticleActive = false;
       return null;
     }
-    this.aimPoint.x = clamp(hit.x, -32, 32);
-    this.aimPoint.z = clamp(hit.z, -32, 32);
+    const aimLimit = ARENA_RADIUS + 2;
+    this.aimPoint.x = clamp(hit.x, -aimLimit, aimLimit);
+    this.aimPoint.z = clamp(hit.z, -aimLimit, aimLimit);
     this.reticleActive = true;
     return { x: this.aimPoint.x, z: this.aimPoint.z };
   }
@@ -358,6 +367,7 @@ export class GameRenderer {
     this.updateHero(game, dt, time);
     this.updateEnemies(game, dt, time);
     this.updateDrops(game, time);
+    this.updateCache(game, time);
     this.updateShots(game, time);
     this.updateTurret(game, time);
     this.updateCamera(game, dt, time);
@@ -468,6 +478,23 @@ export class GameRenderer {
       }
       case "spawn": {
         this.emitBurst(ev.x, 0.1, ev.z, 4, "#f5a524", 3, 0.8, 8, 1.1);
+        break;
+      }
+      case "cacheSpawn": {
+        this.emitRing(ev.x, ev.z, 3.2, "#f5a524", 0.6);
+        this.emitBurst(ev.x, 0.6, ev.z, 10, "#14b8a6", 5.5, 0.9, 8, 0.9);
+        break;
+      }
+      case "cache": {
+        this.emitRing(ev.x, ev.z, 4.2, "#f5a524", 0.55);
+        this.emitRing(ev.x, ev.z, 2.4, "#14b8a6", 0.4);
+        this.emitBurst(ev.x, 1.0, ev.z, 16, "#f5a524", 7.5, 1.0, 9, 0.95);
+        this.emitBurst(ev.x, 1.0, ev.z, 10, "#14b8a6", 6, 0.9, 9, 0.85);
+        break;
+      }
+      case "impact": {
+        this.emitRing(ev.x, ev.z, 0.75, "#f3e6cc", 0.22);
+        this.emitBurst(ev.x, 1.0, ev.z, 3, "#f3e6cc", 3.5, 0.8, 10, 0.6);
         break;
       }
       case "death": {
@@ -926,6 +953,29 @@ export class GameRenderer {
     }
   }
 
+  // ------------------------------------------------------------------- cache
+
+  private updateCache(game: Game, time: number): void {
+    const cache = game.cache;
+    const rig = this.cacheRig;
+    if (!cache) {
+      rig.group.visible = false;
+      return;
+    }
+    const expiring = cache.time < 6;
+    rig.group.visible = !expiring || Math.floor(time * 9) % 2 === 0;
+    rig.group.position.set(cache.x, 0, cache.z);
+    rig.crate.rotation.y = time * 1.1;
+    rig.crate.position.y = 0.22 + Math.sin(time * 2.4) * 0.12;
+    const pulse = 1 + 0.05 * Math.sin(time * 4.2);
+    rig.ring.scale.set(pulse, pulse, 1);
+    rig.beam.scale.set(pulse, 1, pulse);
+    const glowScale = 1 + 0.12 * Math.sin(time * 3.1);
+    rig.glow.scale.set(glowScale, glowScale, 1);
+    rig.beamMat.opacity = 0.13 + 0.05 * Math.sin(time * 3.4);
+    rig.glowMat.opacity = 0.14 + 0.06 * Math.sin(time * 3.1);
+  }
+
   // ------------------------------------------------------------------- shots
 
   private updateShots(game: Game, time: number): void {
@@ -970,15 +1020,15 @@ export class GameRenderer {
     else if (aspect >= 1) distScale = 1 + (1.6 - aspect) * 0.1;
     else distScale = clamp(1.08 + (1 - aspect) * 0.95, 1.08, 1.8);
 
-    const camHeight = 22.5 * distScale;
-    const camBack = 19.5 * distScale;
+    const camHeight = 30 * distScale;
+    const camBack = 24.5 * distScale;
 
-    const lead = p.alive ? 1.6 : 0;
+    const lead = p.alive ? 1.8 : 0;
     const dirX = Math.sin(p.angle);
     const dirZ = Math.cos(p.angle);
 
-    this.tmpA.set(p.x * 0.86, camHeight, p.z * 0.86 + camBack);
-    this.tmpB.set(p.x * 0.92 + dirX * lead, 0.85, p.z * 0.92 + dirZ * lead);
+    this.tmpA.set(p.x, camHeight, p.z + camBack);
+    this.tmpB.set(p.x + dirX * lead, 0.85, p.z + dirZ * lead);
 
     if (this.camInit) {
       const k = 1 - Math.exp(-6 * dt);
@@ -1017,6 +1067,10 @@ export class GameRenderer {
     }
     disposeObject(this.hero.group);
     disposeObject(this.turretRig.group);
+    disposeObject(this.cacheRig.group);
+    this.cacheRig.beamMat.dispose();
+    this.cacheRig.ringMat.dispose();
+    this.cacheRig.glowMat.dispose();
     this.arena.dispose();
     this.renderer.dispose();
   }

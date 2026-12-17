@@ -780,6 +780,80 @@ export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon):
   return { group, spinner, beam, color };
 }
 
+// -------------------------------------------------------------------- cache
+
+export interface CacheRig {
+  group: THREE.Group;
+  crate: THREE.Group;
+  beam: THREE.Mesh;
+  ring: THREE.Mesh;
+  glow: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+  glowMat: THREE.MeshBasicMaterial;
+}
+
+/** Roaming scrap cache: a teal battery crate under a tall amber beacon. */
+export function buildCacheRig(): CacheRig {
+  const group = new THREE.Group();
+  const teal = "#14b8a6";
+  const amber = "#f5a524";
+
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: amber,
+    transparent: true,
+    opacity: 0.15,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.4, 16, 18, 1, true), beamMat);
+  beam.position.y = 8.6;
+  group.add(beam);
+
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: amber,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glow = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.7, 40), glowMat);
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = 0.08;
+  group.add(glow);
+
+  const pedestal = cylMesh(1.2, 1.45, 0.2, "#e9c88f", 1.05, 14);
+  pedestal.position.y = 0.1;
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: teal,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.32, 1.52, 40), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.23;
+  group.add(pedestal, ring);
+
+  const crate = new THREE.Group();
+  crate.position.y = 0.2;
+  const box = boxMesh(1.25, 1.05, 1.25, teal, 1.06);
+  box.position.y = 0.52;
+  const beltA = boxMesh(1.31, 0.2, 1.31, amber, 1.04);
+  beltA.position.y = 0.84;
+  const beltB = boxMesh(1.31, 0.2, 1.31, amber, 1.04);
+  beltB.position.y = 0.22;
+  const lock = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), flat(amber));
+  addOutline(lock, 1.16);
+  lock.position.y = 1.42;
+  lock.rotation.y = Math.PI / 4;
+  crate.add(box, beltA, beltB, lock);
+  group.add(crate);
+
+  return { group, crate, beam, ring, glow, beamMat, ringMat, glowMat };
+}
+
 // --------------------------------------------------------------------- misc
 
 /** Shared low-poly geometry for renderer particle/effect pools. */

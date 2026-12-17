@@ -273,6 +273,26 @@ export class SfxEngine {
           this.tone("square", 160, 128, 0.05, 0.075, 0.07);
         }
         break;
+      case "cacheSpawn":
+        if (this.gate("cacheSpawn", 0.4)) {
+          this.tone("sine", 880, 880, 0.16, 0.1);
+          this.tone("sine", 1318.51, 1318.51, 0.18, 0.08, 0.12);
+          this.burst(0.14, 0.06, "highpass", 5200, 3600, 1);
+        }
+        break;
+      case "cache":
+        [659.25, 830.61, 987.77, 1318.51].forEach((f, i) => {
+          this.tone("triangle", f, f, 0.18, 0.11, i * 0.06);
+        });
+        this.tone("sine", 329.63, 329.63, 0.4, 0.1);
+        this.burst(0.28, 0.07, "highpass", 5400, 3800, 1, 0.08);
+        break;
+      case "impact":
+        if (this.gate("impact", 0.045)) {
+          this.burst(0.07, 0.12, "bandpass", 1500, 600, 1.4);
+          this.tone("triangle", 150, 90, 0.07, 0.06);
+        }
+        break;
       default:
         break;
     }
