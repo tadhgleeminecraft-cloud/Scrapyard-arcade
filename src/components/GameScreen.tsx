@@ -10,7 +10,6 @@ import { formatClock, formatNumber } from "@/lib/palette";
 import { saveRun, type SavedRunResult } from "@/lib/records";
 import { loadMuted, saveMuted } from "@/lib/audioPrefs";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
 type GamePhase = "ready" | "playing" | "paused" | "dead";
 
@@ -21,6 +20,13 @@ interface GameScreenProps {
 const detectTouch = (): boolean => {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return window.matchMedia("(pointer: coarse)").matches;
+};
+
+/** Turn screen-space movement (y+ = down) into world space relative to the chase camera. */
+const toWorldMove = (mx: number, mz: number, camYaw: number): { x: number; z: number } => {
+  const fx = Math.sin(camYaw);
+  const fz = Math.cos(camYaw);
+  return { x: -fx * mz - fz * mx, z: -fz * mz + fx * mx };
 };
 
 const GameScreen = ({ classId }: GameScreenProps) => {
@@ -130,11 +136,14 @@ const GameScreen = ({ classId }: GameScreenProps) => {
       const player = game.player;
 
       // ---- input
+      const camYaw = renderer.getCamYaw();
       if (isTouchNow) {
+        renderer.clearPointer();
         const hasTarget = game.waveState === "combat" && game.enemies.some((e) => !e.dead);
+        const mv = toWorldMove(joyRef.current.x, joyRef.current.y, camYaw);
         game.setInput({
-          moveX: joyRef.current.x,
-          moveZ: joyRef.current.y,
+          moveX: mv.x,
+          moveZ: mv.z,
           autoAim: true,
           firing: currentPhase === "playing" && hasTarget,
         });
@@ -146,6 +155,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
         if (keys.has("KeyD") || keys.has("ArrowRight")) mx += 1;
         if (keys.has("KeyW") || keys.has("ArrowUp")) mz -= 1;
         if (keys.has("KeyS") || keys.has("ArrowDown")) mz += 1;
+        const mv = toWorldMove(mx, mz, camYaw);
 
         let aimX = player.x + Math.sin(player.angle) * 8;
         let aimZ = player.z + Math.cos(player.angle) * 8;
@@ -160,8 +170,8 @@ const GameScreen = ({ classId }: GameScreenProps) => {
           renderer.clearPointer();
         }
         game.setInput({
-          moveX: mx,
-          moveZ: mz,
+          moveX: mv.x,
+          moveZ: mv.z,
           autoAim: false,
           firing: currentPhase === "playing" && m.firing,
           aimX,
@@ -270,6 +280,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
     mouseRef.current.firing = false;
     joyRef.current = { x: 0, y: 0 };
     game.reset();
+    rendererRef.current?.resetView();
     game.setInput({ moveX: 0, moveZ: 0, firing: false });
     savedRef.current = false;
     setDeathResult(null);
@@ -405,23 +416,23 @@ const GameScreen = ({ classId }: GameScreenProps) => {
     mouseRef.current.firing = false;
   };
 
+  const handleCanvasPointerLeave = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType !== "mouse") return;
+    mouseRef.current.has = false;
+  };
+
   // ------------------------------------------------------------------ ui
 
   return (
-    <div
-      ref={wrapRef}
-      className={cn(
-        "no-touch-callout relative h-[100dvh] w-full select-none overflow-hidden bg-ink",
-        !isTouch && phase === "playing" && "aiming-active",
-      )}
-    >
+    <div ref={wrapRef} className="no-touch-callout relative h-[100dvh] w-full select-none overflow-hidden bg-ink">
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 block h-full w-full touch-none"
+        className="absolute inset-0 block h-full w-full cursor-crosshair touch-none"
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
+        onPointerLeave={handleCanvasPointerLeave}
         onContextMenu={(e) => e.preventDefault()}
       />
 
@@ -493,14 +504,16 @@ const GameScreen = ({ classId }: GameScreenProps) => {
             {isTouch ? (
               <>
                 Left thumb <span className="text-ink">move</span> · aim + fire are{" "}
-                <span className="text-ink">automatic</span> · buttons for ability, reload, swap · walk over
-                health and shield pickups · <span className="text-ink">cover blocks shots</span> · radar
-                pings <span className="text-ink">amber caches</span> before they time out
+                <span className="text-ink">automatic</span> and the view swings behind your target · buttons
+                for ability, reload, swap · walk over health and shield pickups ·{" "}
+                <span className="text-ink">cover blocks shots</span> · radar pings{" "}
+                <span className="text-ink">amber caches</span> before they time out
               </>
             ) : (
               <>
                 <span className="text-ink">WASD</span> move · <span className="text-ink">mouse</span> aim,
-                hold to fire · <span className="text-ink">Space</span> ability ·{" "}
+                hold to fire · push the cursor to the <span className="text-ink">edges</span> to swing the
+                view · <span className="text-ink">Space</span> ability ·{" "}
                 <span className="text-ink">R</span> reload · <span className="text-ink">Q</span> swap ·{" "}
                 <span className="text-ink">E</span> grab loot · <span className="text-ink">cover blocks shots</span>{" "}
                 · radar pings <span className="text-ink">amber caches</span> before they time out

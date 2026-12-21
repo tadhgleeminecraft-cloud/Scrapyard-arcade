@@ -189,8 +189,3 @@
 .animate-float-y {
   animation: float-y 4.5s ease-in-out infinite;
 }
-
-/* Hide the system cursor inside the playfield on desktop while aiming. */
-.aiming-active {
-  cursor: none;
-}

@@ -26,6 +26,13 @@ import { RARITY } from "@/lib/loot";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+// Third-person chase camera tuning
+const HALF_H_FOV = (36 * Math.PI) / 180; // ~72° horizontal view on wide screens
+const MIN_AIM_DIST = 3.5; // keeps the aim point (and reticle) clear of the hero's feet
+const STEER_DEAD = 0.26; // cursor offset (half-widths) that leaves the view alone
+const STEER_FULL = 0.9; // cursor offset that pans the view at full speed
+const STEER_RATE = 2.6; // rad/s
+
 const ENEMY_COLOR: Record<EnemyKind, string> = {
   scrapper: "#aab4c4",
   gunner: "#a78bfa",
@@ -119,9 +126,10 @@ export class GameRenderer {
   private walkSwing = 0;
   private lean = 0;
 
-  // Camera
-  private readonly camPos = new THREE.Vector3(0, 24, 21);
-  private readonly camLook = new THREE.Vector3(0, 0.8, 0);
+  // Camera: sits behind and above the hero, looking along camYaw
+  private readonly camPos = new THREE.Vector3(0, 5, 10.6);
+  private readonly camLook = new THREE.Vector3(0, 2, 5.2);
+  private camYaw = Math.PI;
   private camInit = false;
   private shake = 0;
 
@@ -131,6 +139,7 @@ export class GameRenderer {
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.8);
   private readonly hitPoint = new THREE.Vector3();
   private readonly aimPoint = { x: 0, z: 8 };
+  private pointerActive = false;
   private reticleActive = false;
   private readonly reticle: THREE.Group;
 
@@ -179,7 +188,7 @@ export class GameRenderer {
     this.renderer.toneMapping = THREE.NoToneMapping;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 620);
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.1, 620);
 
     this.arena = buildArena(this.scene);
 
@@ -332,11 +341,32 @@ export class GameRenderer {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.renderer.setSize(this.width, this.height, false);
-    this.camera.aspect = this.width / this.height;
+    const aspect = this.width / this.height;
+    // Hold a ~72° horizontal view on wide screens; tall screens trade it for vertical FOV instead.
+    const fov = (2 * Math.atan(Math.tan(HALF_H_FOV) / Math.max(aspect, 0.55)) * 180) / Math.PI;
+    this.camera.aspect = aspect;
+    this.camera.fov = clamp(fov, 44, 76);
     this.camera.updateProjectionMatrix();
   }
 
-  /** Raycast a screen position onto the arena aim plane. Also moves the 3D reticle. */
+  /** Heading the chase camera is looking along (radians, same convention as facing angles). */
+  getCamYaw(): number {
+    return this.camYaw;
+  }
+
+  /** Snap the camera back behind the hero, e.g. when a run restarts. */
+  resetView(): void {
+    this.camYaw = Math.PI;
+    this.camInit = false;
+    this.pointerActive = false;
+    this.reticleActive = false;
+  }
+
+  /**
+   * Aim where the cursor sits on the ground. The hero fires from its own feet toward this
+   * point, so only the direction from the hero matters. Also drives the 3D reticle and the
+   * cursor-offset camera steering.
+   */
   pointerToGround(clientX: number, clientY: number): { x: number; z: number } | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -344,20 +374,41 @@ export class GameRenderer {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+    this.pointerActive = true;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const px = this.hero.group.position.x;
+    const pz = this.hero.group.position.z;
+    let ax: number;
+    let az: number;
     const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint);
-    if (!hit) {
-      this.reticleActive = false;
-      return null;
+    if (hit) {
+      ax = hit.x - px;
+      az = hit.z - pz;
+    } else {
+      // Cursor sits above the horizon: aim out along the ray's ground projection.
+      const dx = this.raycaster.ray.direction.x;
+      const dz = this.raycaster.ray.direction.z;
+      const len = Math.hypot(dx, dz);
+      ax = len > 1e-4 ? (dx / len) * 16 : Math.sin(this.camYaw);
+      az = len > 1e-4 ? (dz / len) * 16 : Math.cos(this.camYaw);
     }
-    const aimLimit = ARENA_RADIUS + 2;
-    this.aimPoint.x = clamp(hit.x, -aimLimit, aimLimit);
-    this.aimPoint.z = clamp(hit.z, -aimLimit, aimLimit);
+
+    let d = Math.hypot(ax, az);
+    if (d < 1e-4) {
+      ax = Math.sin(this.camYaw);
+      az = Math.cos(this.camYaw);
+      d = 1;
+    }
+    const dist = clamp(d, MIN_AIM_DIST, ARENA_RADIUS + 10);
+    this.aimPoint.x = px + (ax / d) * dist;
+    this.aimPoint.z = pz + (az / d) * dist;
     this.reticleActive = true;
     return { x: this.aimPoint.x, z: this.aimPoint.z };
   }
 
   clearPointer(): void {
+    this.pointerActive = false;
     this.reticleActive = false;
   }
 
@@ -1015,23 +1066,39 @@ export class GameRenderer {
   private updateCamera(game: Game, dt: number, time: number): void {
     const p = game.player;
     const aspect = this.width / this.height;
-    let distScale: number;
-    if (aspect >= 1.6) distScale = 1;
-    else if (aspect >= 1) distScale = 1 + (1.6 - aspect) * 0.1;
-    else distScale = clamp(1.08 + (1 - aspect) * 0.95, 1.08, 1.8);
+    const portrait = clamp((1 - aspect) / 0.5, 0, 1);
 
-    const camHeight = 30 * distScale;
-    const camBack = 24.5 * distScale;
+    // Steer the view: the cursor's horizontal offset pans it on desktop; on touch
+    // (or whenever no mouse is over the canvas) the camera settles behind the hero.
+    if (dt > 0 && p.alive) {
+      if (this.pointerActive) {
+        const nx = this.pointerNdc.x;
+        const mag = clamp((Math.abs(nx) - STEER_DEAD) / (STEER_FULL - STEER_DEAD), 0, 1);
+        const ease = mag * mag * (3 - 2 * mag);
+        this.camYaw -= Math.sign(nx) * ease * STEER_RATE * dt;
+      } else {
+        const diff = Math.atan2(Math.sin(p.angle - this.camYaw), Math.cos(p.angle - this.camYaw));
+        this.camYaw += diff * (1 - Math.exp(-5 * dt));
+      }
+    }
 
-    const lead = p.alive ? 1.8 : 0;
-    const dirX = Math.sin(p.angle);
-    const dirZ = Math.cos(p.angle);
+    // Over-the-shoulder chase rig: behind the hero along camYaw, offset to screen-right.
+    const dirX = Math.sin(this.camYaw);
+    const dirZ = Math.cos(this.camYaw);
+    const side = 1.15 * (1 - 0.55 * portrait);
+    const rightX = -dirZ * side;
+    const rightZ = dirX * side;
 
-    this.tmpA.set(p.x, camHeight, p.z + camBack);
-    this.tmpB.set(p.x + dirX * lead, 0.85, p.z + dirZ * lead);
+    const back = 8.6 * (1 + 0.2 * portrait);
+    const height = 4.9 * (1 + 0.1 * portrait);
+    const ahead = 3.2 - 2.4 * portrait;
+    const lookY = 2.0 - 0.4 * portrait;
+
+    this.tmpA.set(p.x - dirX * back + rightX, height, p.z - dirZ * back + rightZ);
+    this.tmpB.set(p.x + dirX * ahead + rightX, lookY, p.z + dirZ * ahead + rightZ);
 
     if (this.camInit) {
-      const k = 1 - Math.exp(-6 * dt);
+      const k = 1 - Math.exp(-12 * dt);
       this.camPos.lerp(this.tmpA, k);
       this.camLook.lerp(this.tmpB, k);
     } else {

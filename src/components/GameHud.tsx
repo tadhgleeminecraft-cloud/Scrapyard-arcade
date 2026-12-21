@@ -370,7 +370,7 @@ const GameHud = ({
         <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 items-center gap-2 rounded-full ink-border bg-paper/90 px-3 py-1 font-display text-[10px] font-bold uppercase tracking-[0.12em] text-ink/70 xl:flex">
           <span>WASD Move</span>
           <span className="text-ink/30">·</span>
-          <span>Mouse Aim + Fire</span>
+          <span>Mouse Aim + Steer</span>
           <span className="text-ink/30">·</span>
           <span>E Swap Drop</span>
           <span className="text-ink/30">·</span>
