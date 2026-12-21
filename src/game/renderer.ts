@@ -10,14 +10,12 @@ import {
   buildCacheRig,
   buildDropRig,
   buildEnemy,
-  buildHero,
   buildTurret,
   buildWeaponModel,
   disposeObject,
   type CacheRig,
   type DropRig,
   type EnemyRig,
-  type HeroRig,
   type TurretRig,
 } from "@/game/models";
 import { ARENA_RADIUS, type DropKind, type EnemyKind, type Game, type GameEvent } from "@/game/world";
@@ -26,11 +24,13 @@ import { RARITY } from "@/lib/loot";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-// Third-person chase camera tuning
-const HALF_H_FOV = (36 * Math.PI) / 180; // ~72° horizontal view on wide screens
+// First-person camera tuning
+const HALF_H_FOV = (44 * Math.PI) / 180; // ~88° horizontal view on wide screens
+const EYE_HEIGHT = 1.78; // camera height at the hero's visor
+const BASE_PITCH = -0.11; // slight downward tilt so the ground reads
 const MIN_AIM_DIST = 3.5; // keeps the aim point (and reticle) clear of the hero's feet
 const STEER_DEAD = 0.26; // cursor offset (half-widths) that leaves the view alone
-const STEER_FULL = 0.9; // cursor offset that pans the view at full speed
+const STEER_FULL = 0.9; // cursor offset that turns the view at full speed
 const STEER_RATE = 2.6; // rad/s
 
 const ENEMY_COLOR: Record<EnemyKind, string> = {
@@ -116,22 +116,17 @@ export class GameRenderer {
   private width = 1;
   private height = 1;
 
-  // Player rig
-  private readonly hero: HeroRig;
-  private readonly shieldMesh: THREE.Mesh;
-  private readonly shieldMat: THREE.MeshBasicMaterial;
-  private readonly mountBase = new THREE.Vector3();
-  private weaponKey = "";
+  // Player weapon viewmodel
   private recoil = 0;
-  private walkSwing = 0;
-  private lean = 0;
+  private readonly heroPos = { x: 0, z: 2 };
 
-  // Camera: sits behind and above the hero, looking along camYaw
-  private readonly camPos = new THREE.Vector3(0, 5, 10.6);
-  private readonly camLook = new THREE.Vector3(0, 2, 5.2);
+  // First-person camera: sits at the hero's visor, looking along camYaw
   private camYaw = Math.PI;
-  private camInit = false;
   private shake = 0;
+  private deathFall = 0;
+  // Weapon viewmodel parented to the camera
+  private readonly viewRig: THREE.Group;
+  private viewKey = "";
 
   // Pointer aiming
   private readonly raycaster = new THREE.Raycaster();
@@ -169,10 +164,6 @@ export class GameRenderer {
   private readonly turretRig: TurretRig;
   private emberTimer = 0;
 
-  // Reusable scratch values
-  private readonly tmpA = new THREE.Vector3();
-  private readonly tmpB = new THREE.Vector3();
-
   constructor(canvas: HTMLCanvasElement, classId: ClassId) {
     this.canvas = canvas;
     this.classColor = getClass(classId).color;
@@ -192,23 +183,12 @@ export class GameRenderer {
 
     this.arena = buildArena(this.scene);
 
-    // Player
-    this.hero = buildHero(classId);
-    this.mountBase.copy(this.hero.weaponMount.position);
-    this.scene.add(this.hero.group);
-
-    this.shieldMat = new THREE.MeshBasicMaterial({
-      color: "#7fe3ff",
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), this.shieldMat);
-    this.shieldMesh.position.y = 1.02;
-    this.shieldMesh.scale.set(0.95, 1.3, 0.95);
-    this.shieldMesh.visible = false;
-    this.hero.group.add(this.shieldMesh);
+    // Player: the camera is the hero's visor, with the weapon parented to it
+    this.scene.add(this.camera);
+    this.viewRig = new THREE.Group();
+    this.viewRig.position.set(0.27, -0.33, -0.5);
+    this.viewRig.rotation.y = Math.PI;
+    this.camera.add(this.viewRig);
 
     // Aim reticle: white ring with an ink outline so it reads on the sand
     this.reticle = new THREE.Group();
@@ -342,22 +322,22 @@ export class GameRenderer {
     this.height = Math.max(1, height);
     this.renderer.setSize(this.width, this.height, false);
     const aspect = this.width / this.height;
-    // Hold a ~72° horizontal view on wide screens; tall screens trade it for vertical FOV instead.
+    // Hold an ~88° horizontal view on wide screens; tall screens trade it for vertical FOV instead.
     const fov = (2 * Math.atan(Math.tan(HALF_H_FOV) / Math.max(aspect, 0.55)) * 180) / Math.PI;
     this.camera.aspect = aspect;
-    this.camera.fov = clamp(fov, 44, 76);
+    this.camera.fov = clamp(fov, 50, 84);
     this.camera.updateProjectionMatrix();
   }
 
-  /** Heading the chase camera is looking along (radians, same convention as facing angles). */
+  /** Heading the view is looking along (radians, same convention as facing angles). */
   getCamYaw(): number {
     return this.camYaw;
   }
 
-  /** Snap the camera back behind the hero, e.g. when a run restarts. */
+  /** Snap the view back to the hero's facing, e.g. when a run restarts. */
   resetView(): void {
     this.camYaw = Math.PI;
-    this.camInit = false;
+    this.deathFall = 0;
     this.pointerActive = false;
     this.reticleActive = false;
   }
@@ -377,8 +357,8 @@ export class GameRenderer {
     this.pointerActive = true;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
-    const px = this.hero.group.position.x;
-    const pz = this.hero.group.position.z;
+    const px = this.heroPos.x;
+    const pz = this.heroPos.z;
     let ax: number;
     let az: number;
     const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint);
@@ -403,7 +383,8 @@ export class GameRenderer {
     const dist = clamp(d, MIN_AIM_DIST, ARENA_RADIUS + 10);
     this.aimPoint.x = px + (ax / d) * dist;
     this.aimPoint.z = pz + (az / d) * dist;
-    this.reticleActive = true;
+    // The ground ring only makes sense when the cursor is actually over the yard.
+    this.reticleActive = hit !== null;
     return { x: this.aimPoint.x, z: this.aimPoint.z };
   }
 
@@ -415,7 +396,7 @@ export class GameRenderer {
   sync(game: Game, events: GameEvent[], dt: number, time: number): void {
     for (const ev of events) this.consumeEvent(ev, game);
     this.updateEffects(dt);
-    this.updateHero(game, dt, time);
+    this.updateViewmodel(game, dt, time);
     this.updateEnemies(game, dt, time);
     this.updateDrops(game, time);
     this.updateCache(game, time);
@@ -749,89 +730,54 @@ export class GameRenderer {
     }
   }
 
-  // -------------------------------------------------------------------- hero
+  // ------------------------------------------------------------------ hero
 
-  private updateHero(game: Game, dt: number, time: number): void {
+  private updateViewmodel(game: Game, dt: number, time: number): void {
     const p = game.player;
-    const hero = this.hero;
-
-    hero.group.position.set(p.x, 0, p.z);
-    hero.group.rotation.y = p.angle;
+    this.heroPos.x = p.x;
+    this.heroPos.z = p.z;
 
     // Weapon swap
     const w = p.weapons[p.slot];
     const key = `${w.archetype}|${w.rarity}`;
-    if (key !== this.weaponKey) {
-      this.weaponKey = key;
-      while (hero.weaponMount.children.length > 0) {
-        const child = hero.weaponMount.children[0];
-        hero.weaponMount.remove(child);
+    if (key !== this.viewKey) {
+      this.viewKey = key;
+      while (this.viewRig.children.length > 0) {
+        const child = this.viewRig.children[0];
+        this.viewRig.remove(child);
         disposeObject(child);
       }
       const gun = buildWeaponModel(w.archetype, w.rarity);
-      gun.scale.setScalar(0.95);
-      hero.weaponMount.add(gun);
+      gun.scale.setScalar(0.92);
+      this.viewRig.add(gun);
     }
 
-    // Walk cycle + bob
-    const phase = p.walkPhase * 2.2;
-    const targetSwing = p.alive && p.moving ? Math.sin(phase) * 0.62 : 0;
-    const k = 1 - Math.exp(-14 * dt);
-    this.walkSwing += (targetSwing - this.walkSwing) * k;
-    if (p.dashTimer > 0) this.walkSwing = Math.sin(time * 40) * 0.7;
-    hero.legL.rotation.x = this.walkSwing;
-    hero.legR.rotation.x = -this.walkSwing;
-    hero.armL.rotation.x = -this.walkSwing * 0.6;
-
-    const rampage = p.rampageTimer > 0;
-    const bob = p.alive ? (p.moving ? Math.abs(Math.sin(phase)) * 0.07 : Math.sin(time * 2.2) * 0.018) : 0;
-    hero.body.position.y = bob;
-
-    const targetLean = !p.alive ? 0 : p.dashTimer > 0 ? 0.34 : 0;
-    this.lean += (targetLean - this.lean) * k;
-    hero.body.rotation.x = this.lean;
-    const fallTarget = p.alive ? 0 : -1.35;
-    hero.body.rotation.z += (fallTarget - hero.body.rotation.z) * (1 - Math.exp(-9 * dt));
-    hero.body.position.z += ((p.alive ? 0 : -0.25) - hero.body.position.z) * k;
-
-    // Rampage aura
-    hero.ringMat.color.set(rampage ? "#ffb020" : this.classColor);
-    const ringPulse = rampage ? 1.06 + 0.14 * Math.sin(time * 14) : 1;
-    hero.ring.scale.setScalar(ringPulse);
-    hero.ringMat.opacity = p.alive ? (rampage ? 0.95 : 0.8) : 0.25;
-    const bodyScale = p.alive ? (rampage ? 1.05 + 0.02 * Math.sin(time * 12) : 1) : 1;
-    hero.body.scale.setScalar(bodyScale);
-
-    // Invulnerability blink
-    const blink = p.alive && p.invuln > 0 && p.dashTimer <= 0 && Math.floor(time * 26) % 2 === 0;
-    hero.body.visible = p.alive ? !blink : true;
-
-    // Shield bubble
-    const showShield = p.alive && p.shield > 0.5;
-    hero.group.updateMatrixWorld();
-    this.shieldMesh.visible = showShield;
-    if (showShield) {
-      const frac = clamp(p.shield / Math.max(1, p.maxShield), 0, 1);
-      this.shieldMat.opacity = 0.07 + 0.1 * frac + (p.shieldDelay <= 0 ? 0.03 * Math.sin(time * 7) : 0);
-      const s = 0.95 + 0.025 * Math.sin(time * 4 + 1);
-      this.shieldMesh.scale.set(s, 1.3, s);
-      this.shieldMesh.rotation.y = time * 0.5;
-    }
-
-    // Weapon recoil + reload dip
+    // Recoil kick + reload dip
     this.recoil = Math.max(0, this.recoil - dt * 10);
     let dip = 0;
     if (p.reloadSlot >= 0) {
       const rp = clamp(1 - p.reloadTimer / Math.max(0.01, p.reloadDuration), 0, 1);
       dip = Math.sin(rp * Math.PI);
     }
-    hero.weaponMount.position.set(
-      this.mountBase.x,
-      this.mountBase.y + this.recoil * 0.035 - dip * 0.14,
-      this.mountBase.z - this.recoil * 0.2,
+
+    // Anchor the gun in the lower-right corner of whatever view the lens gives us.
+    const halfH = Math.tan((this.camera.fov * Math.PI) / 360);
+    const halfW = halfH * (this.width / Math.max(1, this.height));
+    const gun = this.viewRig.children[0];
+    if (gun) gun.scale.setScalar(0.92 * clamp(halfW / 0.965, 0.6, 1));
+
+    // Bob with movement, shove back on fire, swing down while reloading
+    const phase = p.walkPhase * 2.2;
+    const moving = p.alive && p.moving;
+    const bobX = moving ? Math.sin(phase) * 0.016 : 0;
+    const bobY = moving ? -Math.abs(Math.sin(phase)) * 0.018 : Math.sin(time * 2.2) * 0.004;
+    this.viewRig.position.set(
+      halfW * 0.28 + bobX,
+      -halfH * 0.6 + bobY - dip * 0.2,
+      -0.5 + this.recoil * 0.09,
     );
-    hero.weaponMount.rotation.x = -this.recoil * 0.18 - dip * 0.5;
-    hero.weaponMount.rotation.z = dip * 0.35;
+    this.viewRig.rotation.set(this.recoil * 0.09 - dip * 0.55, Math.PI, dip * 0.35);
+    this.viewRig.visible = p.alive;
   }
 
   // ----------------------------------------------------------------- enemies
@@ -1065,11 +1011,9 @@ export class GameRenderer {
 
   private updateCamera(game: Game, dt: number, time: number): void {
     const p = game.player;
-    const aspect = this.width / this.height;
-    const portrait = clamp((1 - aspect) / 0.5, 0, 1);
 
-    // Steer the view: the cursor's horizontal offset pans it on desktop; on touch
-    // (or whenever no mouse is over the canvas) the camera settles behind the hero.
+    // Turn the view: the cursor's horizontal offset pans it on desktop; on touch
+    // (or whenever no mouse is over the canvas) the view swings to face the hero's aim.
     if (dt > 0 && p.alive) {
       if (this.pointerActive) {
         const nx = this.pointerNdc.x;
@@ -1078,43 +1022,39 @@ export class GameRenderer {
         this.camYaw -= Math.sign(nx) * ease * STEER_RATE * dt;
       } else {
         const diff = Math.atan2(Math.sin(p.angle - this.camYaw), Math.cos(p.angle - this.camYaw));
-        this.camYaw += diff * (1 - Math.exp(-5 * dt));
+        this.camYaw += diff * (1 - Math.exp(-10 * dt));
       }
     }
 
-    // Over-the-shoulder chase rig: behind the hero along camYaw, offset to screen-right.
-    const dirX = Math.sin(this.camYaw);
-    const dirZ = Math.cos(this.camYaw);
-    const side = 1.15 * (1 - 0.55 * portrait);
-    const rightX = -dirZ * side;
-    const rightZ = dirX * side;
+    // Eye-level camera with a walking bob and a lateral sway along the view's right axis.
+    const sway = p.alive && p.moving ? Math.sin(p.walkPhase * 2.2) * 0.02 : 0;
+    const bob = p.alive
+      ? (p.moving ? Math.abs(Math.sin(p.walkPhase * 2.2)) * 0.045 : Math.sin(time * 2.2) * 0.012)
+      : 0;
+    const rightX = -Math.cos(this.camYaw);
+    const rightZ = Math.sin(this.camYaw);
+    const px = p.x + rightX * sway;
+    const pz = p.z + rightZ * sway;
 
-    const back = 8.6 * (1 + 0.2 * portrait);
-    const height = 4.9 * (1 + 0.1 * portrait);
-    const ahead = 3.2 - 2.4 * portrait;
-    const lookY = 2.0 - 0.4 * portrait;
-
-    this.tmpA.set(p.x - dirX * back + rightX, height, p.z - dirZ * back + rightZ);
-    this.tmpB.set(p.x + dirX * ahead + rightX, lookY, p.z + dirZ * ahead + rightZ);
-
-    if (this.camInit) {
-      const k = 1 - Math.exp(-12 * dt);
-      this.camPos.lerp(this.tmpA, k);
-      this.camLook.lerp(this.tmpB, k);
-    } else {
-      this.camInit = true;
-      this.camPos.copy(this.tmpA);
-      this.camLook.copy(this.tmpB);
-    }
+    // Collapse to the ground when the hero goes down.
+    const fallTarget = p.alive ? 0 : 1;
+    this.deathFall += (fallTarget - this.deathFall) * (1 - Math.exp(-4 * dt));
+    const eyeY = EYE_HEIGHT + bob - this.recoil * 0.012 - this.deathFall * 1.15;
 
     this.shake = Math.max(0, this.shake - dt * 2.6);
     const sh = this.shake * this.shake;
-    const sx = Math.sin(time * 131) * sh * 0.42;
-    const sy = Math.cos(time * 149) * sh * 0.3;
-    const sz = Math.sin(time * 113) * sh * 0.36;
+    const sx = Math.sin(time * 131) * sh * 0.16;
+    const sy = Math.cos(time * 149) * sh * 0.12;
+    const sz = Math.sin(time * 113) * sh * 0.14;
+    this.camera.position.set(px + sx, eyeY + sy, pz + sz);
 
-    this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z + sz);
-    this.camera.lookAt(this.camLook.x + sx * 0.6, this.camLook.y + sy * 0.5, this.camLook.z + sz * 0.6);
+    const pitch = BASE_PITCH + this.recoil * 0.02 + this.deathFall * 0.5;
+    const cp = Math.cos(pitch);
+    const fx = Math.sin(this.camYaw) * cp;
+    const fy = Math.sin(pitch);
+    const fz = Math.cos(this.camYaw) * cp;
+    this.camera.lookAt(px + fx * 12, eyeY + fy * 12, pz + fz * 12);
+    if (this.deathFall > 0.001) this.camera.rotateZ(this.deathFall * 0.65);
 
     // 3D aim reticle
     const show = this.reticleActive && p.alive;
@@ -1132,7 +1072,7 @@ export class GameRenderer {
     for (const view of this.dropViews.values()) {
       disposeObject(view.rig.group);
     }
-    disposeObject(this.hero.group);
+    disposeObject(this.viewRig);
     disposeObject(this.turretRig.group);
     disposeObject(this.cacheRig.group);
     this.cacheRig.beamMat.dispose();
