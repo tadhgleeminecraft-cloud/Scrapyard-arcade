@@ -397,7 +397,13 @@ const GameScreen = ({ classId }: GameScreenProps) => {
   }, [pause]);
 
   const handleCanvasPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (event.pointerType !== "mouse") return;
+    if (event.button === 2) {
+      event.preventDefault();
+      handleAbility();
+      return;
+    }
+    if (event.button !== 0) return;
     mouseRef.current.x = event.clientX;
     mouseRef.current.y = event.clientY;
     mouseRef.current.has = true;
@@ -513,7 +519,8 @@ const GameScreen = ({ classId }: GameScreenProps) => {
               <>
                 <span className="text-ink">WASD</span> move · <span className="text-ink">mouse</span> aim,
                 hold to fire · push the cursor toward the <span className="text-ink">edges</span> to turn
-                your view · <span className="text-ink">Space</span> ability ·{" "}
+                your view · <span className="text-ink">right-click</span> /{" "}
+                <span className="text-ink">Space</span> ability ·{" "}
                 <span className="text-ink">R</span> reload · <span className="text-ink">Q</span> swap ·{" "}
                 <span className="text-ink">E</span> grab loot · <span className="text-ink">cover blocks shots</span>{" "}
                 · radar pings <span className="text-ink">amber caches</span> before they time out

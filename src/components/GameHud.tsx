@@ -372,6 +372,8 @@ const GameHud = ({
           <span className="text-ink/30">·</span>
           <span>Mouse Aim + Turn</span>
           <span className="text-ink/30">·</span>
+          <span>Right-Click Power</span>
+          <span className="text-ink/30">·</span>
           <span>E Swap Drop</span>
           <span className="text-ink/30">·</span>
           <span>Esc Pause</span>
@@ -582,7 +584,7 @@ function AbilityButton({
         </span>
         {!isTouch && ready && !ability.active && (
           <span className="absolute bottom-1 right-1.5 z-10 font-display text-[7px] font-bold uppercase leading-none tracking-wider text-ink/60">
-            Space
+            RMB
           </span>
         )}
       </button>
