@@ -13,7 +13,7 @@ import {
   type Weapon,
 } from "@/lib/loot";
 
-export const ARENA_RADIUS = 38;
+export const ARENA_RADIUS = 60;
 export const PLAYER_RADIUS = 0.55;
 export const JUMP_SPEED = 12;
 export const JUMP_GRAVITY = 26;
@@ -22,7 +22,7 @@ export const AIRBORNE_CLEARANCE = 0.85;
 export const STEP = 1 / 60;
 export const BOSS_EVERY = 5;
 export const BOSS_NAME = "FOREMAN";
-export const CACHE_TIME = 26;
+export const CACHE_TIME = 32;
 
 export type EnemyKind = "scrapper" | "gunner" | "brute" | "foreman";
 export type DropKind = "health" | "shield" | "weapon";
@@ -39,24 +39,93 @@ export interface Obstacle {
   rot: number;
 }
 
+/** A named district of the yard: centre, painted pad radius and stencilled label. */
+export interface ArenaZone {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** Districts painted on the yard floor around the central plaza. */
+export const ARENA_ZONES: ArenaZone[] = [
+  { id: "depot", label: "CONTAINER DEPOT", x: 0, z: -36, r: 15 },
+  { id: "rig", label: "RIG WORKS", x: 37, z: 5, r: 14 },
+  { id: "quarry", label: "QUARRY", x: -37, z: 9, r: 14.5 },
+  { id: "flats", label: "RUST FLATS", x: 0, z: 41, r: 15 },
+];
+
 /** Solid cover scattered across the yard. Shared by the sim, the renderer and the radar. */
 export const ARENA_OBSTACLES: Obstacle[] = [
+  // Central plaza
   { id: "barricade-a", kind: "barricade", x: -8.5, z: 8.0, radius: 1.4, rot: 0.55 },
   { id: "barricade-b", kind: "barricade", x: 9.0, z: 5.0, radius: 1.4, rot: -0.65 },
-  { id: "barricade-c", kind: "barricade", x: 0.0, z: -15.5, radius: 1.4, rot: 1.57 },
-  { id: "barricade-d", kind: "barricade", x: 17.0, z: -3.0, radius: 1.4, rot: 0.15 },
+  { id: "barricade-c", kind: "barricade", x: 0.0, z: -11.5, radius: 1.4, rot: 1.57 },
+  { id: "barricade-e", kind: "barricade", x: 19.0, z: 6.0, radius: 1.4, rot: -0.9 },
   { id: "wreck-a", kind: "wreck", x: -14.0, z: -9.5, radius: 1.8, rot: 0.8 },
   { id: "wreck-b", kind: "wreck", x: 15.5, z: 11.0, radius: 1.8, rot: 2.3 },
   { id: "wreck-c", kind: "wreck", x: -7.0, z: 22.5, radius: 1.8, rot: 4.0 },
-  { id: "wreck-d", kind: "wreck", x: 22.0, z: -16.5, radius: 1.8, rot: 5.2 },
-  { id: "container-a", kind: "container", x: 11.5, z: -15.5, radius: 2.3, rot: 0.42 },
-  { id: "container-b", kind: "container", x: -20.5, z: 9.0, radius: 2.3, rot: -0.55 },
-  { id: "container-c", kind: "container", x: 16.0, z: 24.0, radius: 2.3, rot: 1.1 },
-  { id: "rock-a", kind: "rock", x: -24.0, z: -16.5, radius: 2.1, rot: 0.3 },
-  { id: "rock-b", kind: "rock", x: 25.0, z: -5.5, radius: 2.1, rot: 1.7 },
-  { id: "rock-c", kind: "rock", x: -2.5, z: 27.0, radius: 2.0, rot: 2.5 },
-  { id: "rock-d", kind: "rock", x: -4.5, z: -25.0, radius: 2.0, rot: 0.9 },
-  { id: "rock-e", kind: "rock", x: -27.0, z: 13.0, radius: 2.0, rot: 1.3 },
+  { id: "wreck-e", kind: "wreck", x: -13.0, z: 19.0, radius: 1.8, rot: 3.2 },
+
+  // Container Depot (north, -z)
+  { id: "container-n1", kind: "container", x: -13.0, z: -30.0, radius: 2.3, rot: 0.1 },
+  { id: "container-n2", kind: "container", x: -3.0, z: -32.5, radius: 2.3, rot: -0.15 },
+  { id: "container-n3", kind: "container", x: 7.5, z: -30.0, radius: 2.3, rot: 0.2 },
+  { id: "container-n4", kind: "container", x: -9.0, z: -43.0, radius: 2.3, rot: 0.05 },
+  { id: "container-n5", kind: "container", x: 2.0, z: -44.0, radius: 2.3, rot: 0.0 },
+  { id: "container-n6", kind: "container", x: 13.0, z: -42.5, radius: 2.3, rot: 0.3 },
+  { id: "container-n7", kind: "container", x: -24.0, z: -34.0, radius: 2.3, rot: 1.5 },
+  { id: "container-n8", kind: "container", x: 22.5, z: -33.0, radius: 2.3, rot: 1.45 },
+  { id: "wreck-n1", kind: "wreck", x: -17.5, z: -36.5, radius: 1.8, rot: 0.5 },
+  { id: "wreck-n2", kind: "wreck", x: 16.5, z: -27.5, radius: 1.8, rot: 2.0 },
+  { id: "barricade-n1", kind: "barricade", x: 0.0, z: -37.5, radius: 1.4, rot: 1.57 },
+  { id: "barricade-n2", kind: "barricade", x: 6.0, z: -24.5, radius: 1.4, rot: 0.4 },
+
+  // Rig Works (east, +x)
+  { id: "container-e1", kind: "container", x: 32.0, z: -7.0, radius: 2.3, rot: 1.5 },
+  { id: "container-e2", kind: "container", x: 43.0, z: -3.0, radius: 2.3, rot: 0.3 },
+  { id: "container-e3", kind: "container", x: 37.0, z: 12.0, radius: 2.3, rot: 1.35 },
+  { id: "wreck-e1", kind: "wreck", x: 42.0, z: 20.0, radius: 1.8, rot: 1.1 },
+  { id: "wreck-e2", kind: "wreck", x: 28.0, z: 10.0, radius: 1.8, rot: 2.6 },
+  { id: "barricade-e1", kind: "barricade", x: 33.0, z: 2.0, radius: 1.4, rot: 0.3 },
+  { id: "barricade-e2", kind: "barricade", x: 45.0, z: 8.0, radius: 1.4, rot: 1.4 },
+  { id: "barricade-e3", kind: "barricade", x: 30.0, z: 22.0, radius: 1.4, rot: 0.8 },
+  { id: "rock-e1", kind: "rock", x: 48.0, z: 14.0, radius: 2.1, rot: 0.6 },
+  { id: "rock-e2", kind: "rock", x: 36.0, z: -17.0, radius: 2.2, rot: 1.4 },
+
+  // Quarry (west, -x)
+  { id: "rock-w1", kind: "rock", x: -30.0, z: 7.0, radius: 2.2, rot: 0.2 },
+  { id: "rock-w2", kind: "rock", x: -40.0, z: 11.0, radius: 2.3, rot: 1.1 },
+  { id: "rock-w3", kind: "rock", x: -45.0, z: -1.0, radius: 2.1, rot: 2.0 },
+  { id: "rock-w4", kind: "rock", x: -34.0, z: -7.0, radius: 2.0, rot: 0.5 },
+  { id: "rock-w5", kind: "rock", x: -42.0, z: 22.0, radius: 2.2, rot: 0.9 },
+  { id: "rock-w6", kind: "rock", x: -29.0, z: 24.0, radius: 2.0, rot: 1.9 },
+  { id: "rock-w7", kind: "rock", x: -49.0, z: 14.0, radius: 2.1, rot: 0.4 },
+  { id: "barricade-w1", kind: "barricade", x: -36.0, z: 15.0, radius: 1.4, rot: 0.6 },
+  { id: "barricade-w2", kind: "barricade", x: -28.0, z: -14.0, radius: 1.4, rot: 1.2 },
+  { id: "wreck-w1", kind: "wreck", x: -29.0, z: 15.0, radius: 1.8, rot: 3.4 },
+  { id: "container-w1", kind: "container", x: -44.0, z: -10.0, radius: 2.3, rot: 0.6 },
+
+  // Rust Flats (south, +z)
+  { id: "container-s1", kind: "container", x: -11.0, z: 32.0, radius: 2.3, rot: 0.5 },
+  { id: "container-s2", kind: "container", x: 10.0, z: 34.0, radius: 2.3, rot: -0.4 },
+  { id: "barricade-s1", kind: "barricade", x: -3.0, z: 42.0, radius: 1.4, rot: 0.2 },
+  { id: "barricade-s2", kind: "barricade", x: 5.0, z: 46.0, radius: 1.4, rot: 1.0 },
+  { id: "barricade-s3", kind: "barricade", x: -14.0, z: 44.0, radius: 1.4, rot: 1.4 },
+  { id: "barricade-s4", kind: "barricade", x: 17.0, z: 44.0, radius: 1.4, rot: 0.7 },
+  { id: "wreck-s1", kind: "wreck", x: 0.0, z: 52.0, radius: 1.8, rot: 1.2 },
+  { id: "wreck-s2", kind: "wreck", x: -22.0, z: 36.0, radius: 1.8, rot: 0.4 },
+  { id: "wreck-s3", kind: "wreck", x: 24.0, z: 33.0, radius: 1.8, rot: 2.2 },
+  { id: "rock-s1", kind: "rock", x: 20.0, z: 49.0, radius: 2.0, rot: 0.8 },
+  { id: "rock-s2", kind: "rock", x: -27.0, z: 48.0, radius: 2.1, rot: 1.6 },
+
+  // Connector cover between districts
+  { id: "container-c1", kind: "container", x: -24.0, z: -23.0, radius: 2.3, rot: 0.8 },
+  { id: "wreck-c1", kind: "wreck", x: 25.0, z: -23.0, radius: 1.8, rot: 0.7 },
+  { id: "rock-c1", kind: "rock", x: 24.0, z: 20.0, radius: 2.1, rot: 0.5 },
+  { id: "barricade-c1", kind: "barricade", x: -25.0, z: 26.0, radius: 1.4, rot: 0.4 },
+  { id: "barricade-c2", kind: "barricade", x: 16.0, z: -20.0, radius: 1.4, rot: 1.3 },
 ];
 
 export type RadarBlipKind = EnemyKind | DropKind;
@@ -821,9 +890,10 @@ export class Game {
   private spawnCache(): void {
     const p = this.player;
     let spot: { x: number; z: number } | null = null;
+    const outer = ARENA_RADIUS - 24;
     for (let i = 0; i < 40; i++) {
       const a = this.rng() * Math.PI * 2;
-      const r = 13 + this.rng() * 17;
+      const r = 15 + this.rng() * outer;
       const x = Math.sin(a) * r;
       const z = Math.cos(a) * r;
       if (!isObstacleFree(x, z, 2.2)) continue;
@@ -834,7 +904,7 @@ export class Game {
     if (!spot) {
       for (let i = 0; i < 30; i++) {
         const a = Math.atan2(p.z, p.x) + Math.PI + (this.rng() - 0.5) * 1.6;
-        const r = 10 + this.rng() * 14;
+        const r = 12 + this.rng() * 18;
         const x = p.x + Math.sin(a) * r;
         const z = p.z + Math.cos(a) * r;
         if (Math.hypot(x, z) > ARENA_RADIUS - 3) continue;

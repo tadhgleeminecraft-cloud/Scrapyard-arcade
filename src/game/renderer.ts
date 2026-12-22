@@ -403,7 +403,7 @@ export class GameRenderer {
     this.updateShots(game, time);
     this.updateTurret(game, time);
     this.updateCamera(game, dt, time);
-    this.arena.update(dt);
+    this.arena.update(dt, game.player.x, game.player.z);
     this.renderer.render(this.scene, this.camera);
   }
 

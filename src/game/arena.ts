@@ -3,17 +3,17 @@
  * outside scrap props, desert mesas and the cel-shaded light rig.
  */
 import * as THREE from "three";
-import { ARENA_OBSTACLES, ARENA_RADIUS, type Obstacle } from "@/game/world";
+import { ARENA_OBSTACLES, ARENA_RADIUS, ARENA_ZONES, type Obstacle } from "@/game/world";
 import { INK_MAT, addOutline, boxMesh, coneMesh, cylMesh, sphereMesh, toon } from "@/game/models";
 import { INK, PAPER, SKY, TEAL } from "@/lib/palette";
 
 export const FLOOR_RADIUS = ARENA_RADIUS + 1.3;
 const RIM_RADIUS = ARENA_RADIUS + 1.25;
-const RIM_SEGMENTS = 40;
+const RIM_SEGMENTS = 64;
 
 export interface Arena {
   group: THREE.Group;
-  update(dt: number): void;
+  update(dt: number, focusX?: number, focusZ?: number): void;
   dispose(): void;
 }
 
@@ -57,25 +57,28 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
 }
 
 function makeFloorTexture(): THREE.CanvasTexture {
-  const size = 1536;
+  const size = 2048;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext("2d")!;
   const rnd = mulberry32(11);
   const c = size / 2;
+  const A = ARENA_RADIUS;
   const s = size / (FLOOR_RADIUS * 2);
   const R = (u: number) => u * s;
+  const X = (x: number) => c + x * s;
+  const Z = (z: number) => c + z * s;
 
   // Sand-concrete base
   ctx.fillStyle = "#e5c085";
   ctx.fillRect(0, 0, size, size);
 
   // Wear blotches
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 300; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const r = 8 + rnd() * 44;
+    const r = R(0.5 + rnd() * 3);
     ctx.fillStyle = rnd() < 0.5 ? "rgba(196, 138, 72, 0.13)" : "rgba(255, 236, 198, 0.16)";
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -83,9 +86,9 @@ function makeFloorTexture(): THREE.CanvasTexture {
   }
 
   // Plate seam rings
-  const seamRings = [5.4, 15.2, 25.2, 35.2];
-  ctx.strokeStyle = "rgba(27, 26, 46, 0.5)";
-  ctx.lineWidth = 7;
+  const seamRings = [0.14 * A, 0.44 * A, 0.71 * A, 0.965 * A];
+  ctx.strokeStyle = "rgba(27, 26, 46, 0.42)";
+  ctx.lineWidth = R(0.36);
   for (const rr of seamRings) {
     ctx.beginPath();
     ctx.arc(c, c, R(rr), 0, Math.PI * 2);
@@ -94,12 +97,12 @@ function makeFloorTexture(): THREE.CanvasTexture {
 
   // Radial seams per ring band
   const bands: [number, number, number, number][] = [
-    [5.6, 15.0, 12, 0.13],
-    [15.4, 25.0, 16, 0.31],
-    [25.4, 35.0, 20, 0.07],
+    [0.145 * A, 0.435 * A, 20, 0.13],
+    [0.445 * A, 0.705 * A, 30, 0.31],
+    [0.715 * A, 0.96 * A, 40, 0.07],
   ];
-  ctx.strokeStyle = "rgba(27, 26, 46, 0.42)";
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(27, 26, 46, 0.36)";
+  ctx.lineWidth = R(0.2);
   for (const [r0, r1, n, off] of bands) {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + off;
@@ -110,38 +113,116 @@ function makeFloorTexture(): THREE.CanvasTexture {
     }
   }
 
-  // Outer rim ticks
-  ctx.strokeStyle = "rgba(27, 26, 46, 0.45)";
-  ctx.lineWidth = 5;
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2 + 0.17;
-    ctx.beginPath();
-    ctx.moveTo(c + Math.cos(a) * R(35.6), c + Math.sin(a) * R(35.6));
-    ctx.lineTo(c + Math.cos(a) * R(37.3), c + Math.sin(a) * R(37.3));
-    ctx.stroke();
+  // Bolts along the seam rings
+  ctx.fillStyle = "rgba(27, 26, 46, 0.55)";
+  const boltCounts = [18, 30, 42, 54];
+  for (let ri = 0; ri < seamRings.length; ri++) {
+    const n = boltCounts[ri];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.2;
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * R(seamRings[ri]), c + Math.sin(a) * R(seamRings[ri]), R(0.23), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Dashed guide rings
   ctx.strokeStyle = "rgba(27, 26, 46, 0.35)";
-  ctx.lineWidth = 4.5;
-  ctx.setLineDash([18, 14]);
-  for (const rr of [10.2, 20.2, 30.2]) {
+  ctx.lineWidth = R(0.22);
+  ctx.setLineDash([R(0.9), R(0.72)]);
+  for (const rr of [0.26 * A, 0.53 * A, 0.8 * A]) {
     ctx.beginPath();
     ctx.arc(c, c, R(rr), 0, Math.PI * 2);
     ctx.stroke();
   }
   ctx.setLineDash([]);
 
+  // District lanes, pads and stencilled labels
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (const zone of ARENA_ZONES) {
+    const phi = Math.atan2(zone.z, zone.x);
+    const ux = Math.cos(phi);
+    const uz = Math.sin(phi);
+    const dist = Math.hypot(zone.x, zone.z);
+    const from = 11;
+    const to = Math.max(from + 2, dist - zone.r * 0.94);
+
+    // Dashed amber lane out from the plaza
+    ctx.strokeStyle = "rgba(245, 165, 36, 0.5)";
+    ctx.lineWidth = R(0.38);
+    ctx.setLineDash([R(1.2), R(0.95)]);
+    ctx.beginPath();
+    ctx.moveTo(X(ux * from), Z(uz * from));
+    ctx.lineTo(X(ux * to), Z(uz * to));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Chevrons pointing toward the district
+    ctx.strokeStyle = "rgba(245, 165, 36, 0.62)";
+    ctx.lineWidth = R(0.4);
+    for (let d = from + 1.5; d < to; d += 6.5) {
+      const bx = ux * d;
+      const bz = uz * d;
+      const tx = bx + ux * 1.2;
+      const tz = bz + uz * 1.2;
+      const lx = bx - ux * 0.55 - uz * 1.15;
+      const lz = bz - uz * 0.55 + ux * 1.15;
+      const rx = bx - ux * 0.55 + uz * 1.15;
+      const rz = bz - uz * 0.55 - ux * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(X(lx), Z(lz));
+      ctx.lineTo(X(tx), Z(tz));
+      ctx.lineTo(X(rx), Z(rz));
+      ctx.stroke();
+    }
+
+    // Painted district pad
+    const px = X(zone.x);
+    const py = Z(zone.z);
+    const pr = R(zone.r);
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(245, 165, 36, 0.1)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(27, 26, 46, 0.4)";
+    ctx.lineWidth = R(0.34);
+    ctx.setLineDash([R(1.6), R(1.05)]);
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(27, 26, 46, 0.24)";
+    ctx.lineWidth = R(0.2);
+    ctx.setLineDash([R(0.8), R(0.7)]);
+    ctx.beginPath();
+    ctx.arc(px, py, pr * 0.74, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Stencilled label, readable from the plaza looking out
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(phi + Math.PI / 2);
+    ctx.font = `900 ${Math.round(R(2.5))}px 'Bowlby One', 'Arial Black', sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const labelW = Math.max(ctx.measureText(zone.label).width, 1);
+    ctx.scale(Math.min(1, (pr * 1.45) / labelW), 1);
+    ctx.fillStyle = "rgba(27, 26, 46, 0.36)";
+    ctx.fillText(zone.label, 0, 0);
+    ctx.restore();
+  }
+
   // Scuffs
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < 110; i++) {
     const a = rnd() * Math.PI * 2;
-    const r = 4 + rnd() * 32;
+    const r = (0.12 + rnd() * 0.8) * A;
     const x = c + Math.cos(a) * R(r);
     const y = c + Math.sin(a) * R(r);
-    const len = 16 + rnd() * 52;
+    const len = R(0.9 + rnd() * 2.6);
     const ang = rnd() * Math.PI;
     ctx.strokeStyle = `rgba(27, 26, 46, ${0.12 + rnd() * 0.16})`;
-    ctx.lineWidth = 2.5 + rnd() * 1.5;
+    ctx.lineWidth = R(0.13 + rnd() * 0.08);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
@@ -149,84 +230,85 @@ function makeFloorTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Bolts along the seam rings
-  ctx.fillStyle = "rgba(27, 26, 46, 0.55)";
-  const boltCounts = [12, 15, 18, 20];
-  for (let ri = 0; ri < seamRings.length; ri++) {
-    const n = boltCounts[ri];
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + 0.2;
-      ctx.beginPath();
-      ctx.arc(c + Math.cos(a) * R(seamRings[ri]), c + Math.sin(a) * R(seamRings[ri]), 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
   // Center emblem
+  const hub = 0.125 * A;
   ctx.beginPath();
-  ctx.arc(c, c, R(5.2), 0, Math.PI * 2);
+  ctx.arc(c, c, R(hub), 0, Math.PI * 2);
   ctx.fillStyle = INK;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(c, c, R(4.82), 0, Math.PI * 2);
+  ctx.arc(c, c, R(hub * 0.927), 0, Math.PI * 2);
   ctx.fillStyle = "#f5a524";
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(c, c, R(4.15), 0, Math.PI * 2);
+  ctx.arc(c, c, R(hub * 0.798), 0, Math.PI * 2);
   ctx.fillStyle = TEAL;
   ctx.fill();
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 8;
+  ctx.lineWidth = R(0.42);
   ctx.stroke();
   ctx.strokeStyle = PAPER;
-  ctx.lineWidth = 5;
-  ctx.setLineDash([18, 14]);
+  ctx.lineWidth = R(0.26);
+  ctx.setLineDash([R(0.9), R(0.72)]);
   ctx.beginPath();
-  ctx.arc(c, c, R(3.45), 0, Math.PI * 2);
+  ctx.arc(c, c, R(hub * 0.663), 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  polygonStar(ctx, c, c, 5, R(2.65), R(1.15));
+  polygonStar(ctx, c, c, 5, R(hub * 0.51), R(hub * 0.221));
   ctx.fillStyle = PAPER;
   ctx.fill();
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 9;
+  ctx.lineWidth = R(0.46);
   ctx.lineJoin = "round";
   ctx.stroke();
 
   // Wordmark plate
-  const plateW = R(34);
-  const plateH = R(8.2);
+  const plateZ = 0.3 * A;
+  const plateW = R(0.59 * A);
+  const plateH = R(0.145 * A);
   const plateX = c - plateW / 2;
-  const plateY = c + R(12.8) - plateH / 2;
+  const plateY = Z(plateZ) - plateH / 2;
   roundRectPath(ctx, plateX, plateY, plateW, plateH, R(1.5));
   ctx.fillStyle = "rgba(251, 243, 226, 0.46)";
   ctx.fill();
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 10;
+  ctx.lineWidth = R(0.52);
   ctx.lineJoin = "round";
   ctx.stroke();
-  roundRectPath(ctx, plateX + 16, plateY + 16, plateW - 32, plateH - 32, R(1));
+  const inset = R(0.85);
+  roundRectPath(ctx, plateX + inset, plateY + inset, plateW - inset * 2, plateH - inset * 2, R(1));
   ctx.strokeStyle = "#f5a524";
-  ctx.lineWidth = 6;
-  ctx.setLineDash([28, 20]);
+  ctx.lineWidth = R(0.31);
+  ctx.setLineDash([R(1.4), R(1.0)]);
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.save();
-  ctx.translate(c, c + R(12.8));
-  ctx.font = "900 118px 'Bowlby One', 'Arial Black', sans-serif";
+  ctx.translate(c, Z(plateZ));
+  ctx.font = `900 ${Math.round(R(7.2))}px 'Bowlby One', 'Arial Black', sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const text = "RUSTLINE";
-  const w = ctx.measureText(text).width || 700;
-  ctx.scale(R(28) / w, 1);
+  const wordmark = "RUSTLINE";
+  const w = ctx.measureText(wordmark).width || 700;
+  ctx.scale((plateW * 0.82) / w, 1);
   ctx.fillStyle = "rgba(27, 26, 46, 0.86)";
-  ctx.fillText(text, 0, 0);
+  ctx.fillText(wordmark, 0, 0);
   ctx.restore();
 
-  // Hazard band around the rim (37.5 - 39.1)
-  const inner = R(37.5);
-  const outer = R(39.1);
-  const wedges = 64;
+  // Outer rim ticks
+  ctx.strokeStyle = "rgba(27, 26, 46, 0.45)";
+  ctx.lineWidth = R(0.24);
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2 + 0.17;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(a) * R(A - 2.6), c + Math.sin(a) * R(A - 2.6));
+    ctx.lineTo(c + Math.cos(a) * R(A - 0.9), c + Math.sin(a) * R(A - 0.9));
+    ctx.stroke();
+  }
+
+  // Hazard band around the rim (A - 0.5 to A + 1.1)
+  const inner = R(A - 0.5);
+  const outer = R(A + 1.1);
+  const wedges = 96;
   for (let i = 0; i < wedges; i++) {
     const a0 = (i / wedges) * Math.PI * 2;
     const a1 = ((i + 1) / wedges) * Math.PI * 2;
@@ -238,8 +320,8 @@ function makeFloorTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 9;
-  for (const rr of [37.5, 39.1]) {
+  ctx.lineWidth = R(0.46);
+  for (const rr of [A - 0.5, A + 1.1]) {
     ctx.beginPath();
     ctx.arc(c, c, R(rr), 0, Math.PI * 2);
     ctx.stroke();
@@ -306,7 +388,7 @@ function makeSandTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 5);
+  tex.repeat.set(7, 7);
   return tex;
 }
 
@@ -543,7 +625,7 @@ function buildRockPile(radius: number, seed: number): THREE.Group {
 
 export function buildArena(scene: THREE.Scene): Arena {
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 88, 300);
+  scene.fog = new THREE.Fog(SKY, ARENA_RADIUS + 55, ARENA_RADIUS + 290);
 
   const group = new THREE.Group();
   const ownedTextures: THREE.Texture[] = [];
@@ -554,15 +636,17 @@ export function buildArena(scene: THREE.Scene): Arena {
   const hemi = new THREE.HemisphereLight("#eafaf6", "#c98d55", 0.95);
   scene.add(hemi);
   const sunLight = new THREE.DirectionalLight("#fff4dc", 2.2);
-  sunLight.position.set(-63, 61, -103);
+  const sunOffset = new THREE.Vector3(-52, 50, -85);
+  sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.left = -50;
-  sunLight.shadow.camera.right = 50;
-  sunLight.shadow.camera.top = 50;
-  sunLight.shadow.camera.bottom = -50;
-  sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 260;
+  sunLight.shadow.camera.left = -42;
+  sunLight.shadow.camera.right = 42;
+  sunLight.shadow.camera.top = 42;
+  sunLight.shadow.camera.bottom = -42;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 230;
+  sunLight.shadow.camera.updateProjectionMatrix();
   sunLight.shadow.bias = -0.0004;
   sunLight.shadow.normalBias = 0.04;
   scene.add(sunLight);
@@ -582,7 +666,7 @@ export function buildArena(scene: THREE.Scene): Arena {
   ownedTextures.push(sandTex);
   const sandMat = new THREE.MeshBasicMaterial({ map: sandTex, color: "#e8bd83" });
   ownedMaterials.push(sandMat);
-  const sand = new THREE.Mesh(new THREE.CircleGeometry(360, 96), sandMat);
+  const sand = new THREE.Mesh(new THREE.CircleGeometry(440, 96), sandMat);
   sand.rotation.x = -Math.PI / 2;
   sand.position.y = -0.06;
   group.add(sand);
@@ -590,13 +674,14 @@ export function buildArena(scene: THREE.Scene): Arena {
   // ---- hazard rim barrier
   const panelColors = ["#8d99ad", "#c96f3f", "#8d99ad", "#f5a524", "#c96f3f", "#66738a"];
   const flagColors = ["#f2543d", "#f5a524", "#14b8a6"];
+  const panelW = (2 * Math.PI * RIM_RADIUS) / RIM_SEGMENTS + 0.09;
   let flagIndex = 0;
   for (let i = 0; i < RIM_SEGMENTS; i++) {
     const a = (i / RIM_SEGMENTS) * Math.PI * 2;
-    const panel = boxMesh(6.25, 1.15, 0.6, panelColors[i % panelColors.length], 1.06);
+    const panel = boxMesh(panelW, 1.15, 0.6, panelColors[i % panelColors.length], 1.06);
     panel.position.set(Math.sin(a) * RIM_RADIUS, 0.6, Math.cos(a) * RIM_RADIUS);
     panel.rotation.y = a;
-    const band = boxMesh(6.29, 0.2, 0.66, "#2b2d42", false);
+    const band = boxMesh(panelW + 0.04, 0.2, 0.66, "#2b2d42", false);
     band.position.y = -0.2;
     panel.add(band);
     group.add(panel);
@@ -611,7 +696,7 @@ export function buildArena(scene: THREE.Scene): Arena {
     cap.position.set(px, 1.62, pz);
     group.add(cap);
 
-    if ((i + 1) % 6 === 0) {
+    if ((i + 1) % 8 === 0) {
       const pole = cylMesh(0.06, 0.06, 2.6, "#39415a", 1.1, 18);
       pole.position.set(px, 3.0, pz);
       group.add(pole);
@@ -671,22 +756,22 @@ export function buildArena(scene: THREE.Scene): Arena {
 
   // Watchtowers framing the yard
   for (const a of [0.7, 2.35, 3.85, 5.5]) {
-    placeOutside(buildTower(), a, 48, a + Math.PI, 1.45);
+    placeOutside(buildTower(), a, ARENA_RADIUS + 10, a + Math.PI, 1.45);
   }
 
   // Wrecked cars
   const wreckAngles = [1.45, 2.95, 4.45];
-  const wreckDists = [45.4, 46.6, 45.2];
+  const wreckDists = [ARENA_RADIUS + 7.4, ARENA_RADIUS + 8.6, ARENA_RADIUS + 7.2];
   for (let i = 0; i < wreckAngles.length; i++) {
     placeOutside(buildWreckCar(), wreckAngles[i], wreckDists[i], wreckAngles[i] * 1.7 + 0.3, 1.32);
   }
 
   // Cargo clusters
   const cargoSpots: [number, number][] = [
-    [0.25, 44.2],
-    [1.95, 44.6],
-    [4.95, 44.0],
-    [5.95, 44.4],
+    [0.25, ARENA_RADIUS + 6.2],
+    [1.95, ARENA_RADIUS + 6.6],
+    [4.95, ARENA_RADIUS + 6.0],
+    [5.95, ARENA_RADIUS + 6.4],
   ];
   for (let i = 0; i < cargoSpots.length; i++) {
     const [a, d] = cargoSpots[i];
@@ -696,16 +781,16 @@ export function buildArena(scene: THREE.Scene): Arena {
   // Tire stacks
   const tireAngles = [2.65, 3.4, 5.25];
   for (let i = 0; i < tireAngles.length; i++) {
-    placeOutside(buildTireStack(70 + i * 11), tireAngles[i], 43.6 + (i % 2) * 0.6, tireAngles[i], 1.15);
+    placeOutside(buildTireStack(70 + i * 11), tireAngles[i], ARENA_RADIUS + 5.6 + (i % 2) * 0.6, tireAngles[i], 1.15);
   }
 
   // Rock piles further out in the sand
   const farRocks: [number, number, number][] = [
-    [0.55, 56, 4.6],
-    [2.0, 60, 5.4],
-    [3.1, 55, 4.2],
-    [4.6, 58, 5.0],
-    [5.7, 62, 5.6],
+    [0.55, ARENA_RADIUS + 18, 4.6],
+    [2.0, ARENA_RADIUS + 22, 5.4],
+    [3.1, ARENA_RADIUS + 17, 4.2],
+    [4.6, ARENA_RADIUS + 20, 5.0],
+    [5.7, ARENA_RADIUS + 24, 5.6],
   ];
   for (let i = 0; i < farRocks.length; i++) {
     const [a, d, r] = farRocks[i];
@@ -714,12 +799,12 @@ export function buildArena(scene: THREE.Scene): Arena {
 
   // Rock spires
   const spireData = [
-    { a: 0.9, d: 68, h: 12, r: 3.0, c: "#c98756" },
-    { a: 1.85, d: 74, h: 15, r: 3.6, c: "#b96a45" },
-    { a: 2.7, d: 66, h: 10, r: 2.6, c: "#d9a468" },
-    { a: 3.6, d: 80, h: 16, r: 3.8, c: "#c47a4c" },
-    { a: 4.6, d: 70, h: 11, r: 2.8, c: "#d18f58" },
-    { a: 5.5, d: 84, h: 14, r: 3.4, c: "#a9643f" },
+    { a: 0.9, d: ARENA_RADIUS + 30, h: 12, r: 3.0, c: "#c98756" },
+    { a: 1.85, d: ARENA_RADIUS + 36, h: 15, r: 3.6, c: "#b96a45" },
+    { a: 2.7, d: ARENA_RADIUS + 28, h: 10, r: 2.6, c: "#d9a468" },
+    { a: 3.6, d: ARENA_RADIUS + 42, h: 16, r: 3.8, c: "#c47a4c" },
+    { a: 4.6, d: ARENA_RADIUS + 32, h: 11, r: 2.8, c: "#d18f58" },
+    { a: 5.5, d: ARENA_RADIUS + 46, h: 14, r: 3.4, c: "#a9643f" },
   ];
   for (const sp of spireData) {
     const rock = coneMesh(sp.r, sp.h, sp.c, 1.06, 20);
@@ -736,14 +821,14 @@ export function buildArena(scene: THREE.Scene): Arena {
     { c: "#a9643f", cap: "#c98756" },
   ];
   const mesaData = [
-    { a: 0.55, d: 172, r: 26, h: 42 },
-    { a: 1.35, d: 148, r: 18, h: 31 },
-    { a: 2.1, d: 136, r: 15, h: 26 },
-    { a: 2.75, d: 160, r: 22, h: 37 },
-    { a: 3.5, d: 144, r: 19, h: 34 },
-    { a: 4.2, d: 152, r: 20, h: 30 },
-    { a: 4.95, d: 138, r: 16, h: 28 },
-    { a: 5.75, d: 166, r: 24, h: 40 },
+    { a: 0.55, d: ARENA_RADIUS + 134, r: 26, h: 42 },
+    { a: 1.35, d: ARENA_RADIUS + 110, r: 18, h: 31 },
+    { a: 2.1, d: ARENA_RADIUS + 98, r: 15, h: 26 },
+    { a: 2.75, d: ARENA_RADIUS + 122, r: 22, h: 37 },
+    { a: 3.5, d: ARENA_RADIUS + 106, r: 19, h: 34 },
+    { a: 4.2, d: ARENA_RADIUS + 114, r: 20, h: 30 },
+    { a: 4.95, d: ARENA_RADIUS + 100, r: 16, h: 28 },
+    { a: 5.75, d: ARENA_RADIUS + 128, r: 24, h: 40 },
   ];
   for (let i = 0; i < mesaData.length; i++) {
     const m = mesaData[i];
@@ -762,23 +847,23 @@ export function buildArena(scene: THREE.Scene): Arena {
   // ---- sky dressing: sun + clouds
   const sunMat = new THREE.MeshBasicMaterial({ color: "#ffe27a", fog: false });
   ownedMaterials.push(sunMat);
-  const sun = new THREE.Mesh(new THREE.CircleGeometry(24, 64), sunMat);
-  sun.position.set(-116, 113, -190);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 64), sunMat);
+  sun.position.set(-168, 164, -276);
   sun.lookAt(0, 4, 0);
   const haloMat = new THREE.MeshBasicMaterial({ color: "#fbe9a6", fog: false });
   ownedMaterials.push(haloMat);
-  const halo = new THREE.Mesh(new THREE.CircleGeometry(35, 64), haloMat);
-  halo.position.set(-128, 122, -206);
+  const halo = new THREE.Mesh(new THREE.CircleGeometry(49, 64), haloMat);
+  halo.position.set(-186, 177, -299);
   halo.lookAt(0, 4, 0);
   group.add(halo, sun);
 
   const cloudDefs = [
-    { x: -170, y: 52, z: -150, s: 2.8, sp: 1.1 },
-    { x: -60, y: 64, z: -170, s: 3.4, sp: 0.7 },
-    { x: 40, y: 48, z: -140, s: 2.4, sp: 1.4 },
-    { x: 130, y: 58, z: -120, s: 2.9, sp: 0.9 },
-    { x: -140, y: 46, z: 20, s: 2.5, sp: 1.2 },
-    { x: 150, y: 54, z: 40, s: 3.0, sp: 0.8 },
+    { x: -255, y: 58, z: -225, s: 2.8, sp: 1.1 },
+    { x: -90, y: 72, z: -255, s: 3.4, sp: 0.7 },
+    { x: 60, y: 55, z: -210, s: 2.4, sp: 1.4 },
+    { x: 195, y: 66, z: -180, s: 2.9, sp: 0.9 },
+    { x: -210, y: 52, z: 30, s: 2.5, sp: 1.2 },
+    { x: 225, y: 60, z: 60, s: 3.0, sp: 0.8 },
   ];
   const puffs: [number, number, number, number][] = [
     [0, 0, 0, 2.6],
@@ -806,11 +891,15 @@ export function buildArena(scene: THREE.Scene): Arena {
 
   return {
     group,
-    update(dt: number) {
+    update(dt: number, focusX = 0, focusZ = 0) {
       for (const c of clouds) {
         c.obj.position.x += c.speed * dt;
-        if (c.obj.position.x > 250) c.obj.position.x = -250;
+        if (c.obj.position.x > 380) c.obj.position.x = -380;
       }
+      // Keep the shadow frustum centred on the hero as they roam the yard.
+      sunLight.position.set(focusX + sunOffset.x, sunOffset.y, focusZ + sunOffset.z);
+      sunLight.target.position.set(focusX, 0, focusZ);
+      sunLight.target.updateMatrixWorld();
     },
     dispose() {
       scene.remove(group);
