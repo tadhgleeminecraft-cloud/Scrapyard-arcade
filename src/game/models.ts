@@ -4,6 +4,7 @@
  * unlit glow materials for lamps, eyes and energy effects — no external assets.
  */
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { getClass, type ClassId } from "@/lib/classes";
 import { RARITY, type ArchetypeId, type RarityId, type Weapon } from "@/lib/loot";
 import { INK } from "@/lib/palette";
@@ -19,6 +20,62 @@ export function pbr(color: string): THREE.MeshStandardMaterial {
     pbrCache.set(color, mat);
   }
   return mat;
+}
+
+const surfaceCache = new Map<string, THREE.MeshStandardMaterial>();
+/** PBR material with an explicit finish: low roughness + high metalness reads as bare metal, high roughness as matte. */
+function surface(color: string, roughness: number, metalness: number): THREE.MeshStandardMaterial {
+  const key = `${color}|${roughness}|${metalness}`;
+  let mat = surfaceCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    surfaceCache.set(key, mat);
+  }
+  return mat;
+}
+
+/** Enemies are scrap-built machines: blued steel, painted armour plate, black rubber and matte cloth. */
+const STEEL = surface("#8c96a6", 0.34, 0.9);
+const STEEL_DARK = surface("#3a4252", 0.5, 0.85);
+const GUNMETAL = surface("#2a2f3c", 0.42, 0.88);
+const PLATE_ROBOT = surface("#7c8a9e", 0.52, 0.55);
+const PLATE_GUNNER = surface("#5c4a86", 0.46, 0.4);
+const PLATE_BRUTE = surface("#c2552a", 0.6, 0.35);
+const PLATE_BOSS = surface("#232c42", 0.38, 0.62);
+const RUBBER = surface("#1b1d26", 0.95, 0);
+const CLOTH = surface("#343948", 0.92, 0.02);
+const BRASS = surface("#c79a3c", 0.4, 0.9);
+const HAZARD_PAINT = surface("#e0aa1f", 0.58, 0.25);
+
+/** Bevelled plate: catches a rim highlight instead of reading as a hard box. */
+function plateMesh(w: number, h: number, d: number, mat: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.16), mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Tapered capsule/cylinder limb. */
+function limbMesh(rTop: number, rBottom: number, length: number, mat: THREE.Material, radial = 16): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, length, radial, 2), mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Small rivet/track stud, welded on with a shadow cast. */
+function studMesh(r: number, mat: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), mat);
+  m.castShadow = true;
+  return m;
+}
+
+/** Dark recessed socket that sits behind glowing eyes so they read as lamps in a housing. */
+function housingMesh(w: number, h: number, d: number): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), GUNMETAL);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
 }
 
 const flatCache = new Map<string, THREE.MeshBasicMaterial>();
@@ -405,12 +462,16 @@ function buildHpBar(y: number, width: number): { hpGroup: THREE.Group; hpFill: T
   return { hpGroup, hpFill };
 }
 
-function makeLeg(pivotX: number, color: string, w: number, h: number, d: number, hipY: number): THREE.Group {
+function makeLeg(pivotX: number, mat: THREE.Material, w: number, h: number, d: number, hipY: number): THREE.Group {
   const pivot = new THREE.Group();
   pivot.position.set(pivotX, hipY, 0);
-  const leg = boxMesh(w, h, d, color, 1.1);
+  const leg = plateMesh(w, h, d, mat);
   leg.position.y = -h / 2;
-  pivot.add(leg);
+  const knee = studMesh(Math.min(w, d) * 0.34, STEEL_DARK);
+  knee.position.set(0, -h * 0.45, d * 0.42);
+  const foot = plateMesh(w * 1.12, h * 0.26, d * 1.45, RUBBER);
+  foot.position.set(0, -h + h * 0.13, d * 0.16);
+  pivot.add(leg, knee, foot);
   return pivot;
 }
 
@@ -419,255 +480,342 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
   const body = new THREE.Group();
   group.add(body);
   const red = "#ff4b3e";
-  const metal = "#9aa5b1";
-  const hazard = "#ffd166";
-  const dark = "#2b2d42";
 
   if (kind === "scrapper") {
-    const shell = sphereMesh(0.4, "#7d8ca1", 1.09);
+    // Salvage bot: one scuffed steel carapace, a painted hazard jaw and exposed joints.
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.4, 28, 20), PLATE_ROBOT);
     shell.position.y = 0.56;
     shell.scale.set(1, 0.9, 0.95);
-    const plate = boxMesh(0.46, 0.22, 0.12, "#4a5568", 1.1);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(0.398, 0.018, 8, 36), GUNMETAL);
+    seam.position.y = 0.56;
+    seam.rotation.x = Math.PI / 2;
+    seam.castShadow = true;
+    const plate = plateMesh(0.46, 0.22, 0.12, STEEL_DARK);
     plate.position.set(0, 0.5, 0.33);
-    const jaw = boxMesh(0.52, 0.17, 0.26, hazard, 1.08);
+    const jaw = plateMesh(0.52, 0.17, 0.26, HAZARD_PAINT);
     jaw.position.set(0, 0.33, 0.25);
-    const mouth = boxMesh(0.36, 0.06, 0.06, dark, false);
+    const mouth = housingMesh(0.36, 0.06, 0.06);
     mouth.position.set(0, 0.35, 0.39);
     for (const sx of [-1, 1]) {
-      const eye = glowMesh(new THREE.SphereGeometry(0.085, 20, 14), red);
-      eye.position.set(sx * 0.16, 0.68, 0.32);
-      const brow = boxMesh(0.2, 0.055, 0.06, dark, 1.12);
-      brow.position.set(sx * 0.15, 0.82, 0.33);
+      const socket = housingMesh(0.2, 0.15, 0.1);
+      socket.position.set(sx * 0.16, 0.68, 0.29);
+      const eye = glowMesh(new THREE.SphereGeometry(0.075, 20, 14), red);
+      eye.position.set(sx * 0.16, 0.68, 0.34);
+      const brow = plateMesh(0.22, 0.05, 0.07, STEEL_DARK);
+      brow.position.set(sx * 0.15, 0.805, 0.33);
       brow.rotation.z = -sx * 0.42;
-      const spike = coneMesh(0.1, 0.28, "#4a5568", 1.1, 20);
-      spike.position.set(sx * 0.38, 0.86, 0);
-      spike.rotation.z = -sx * 0.4;
-      const arm = boxMesh(0.14, 0.34, 0.2, "#4a5568", 1.1);
-      arm.position.set(sx * 0.46, 0.52, 0.1);
+      const spike = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.085, 0.3, 14), STEEL);
+      spike.castShadow = true;
+      spike.position.set(sx * 0.37, 0.87, 0);
+      spike.rotation.z = -sx * 0.42;
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), GUNMETAL);
+      shoulder.castShadow = true;
+      shoulder.position.set(sx * 0.43, 0.62, 0.06);
+      const arm = limbMesh(0.055, 0.045, 0.32, STEEL_DARK);
+      arm.position.set(sx * 0.46, 0.46, 0.1);
       arm.rotation.z = -sx * 0.18;
-      const claw = coneMesh(0.1, 0.26, metal, 1.1, 20);
-      claw.position.set(sx * 0.5, 0.24, 0.2);
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 12), STEEL);
+      claw.castShadow = true;
+      claw.position.set(sx * 0.5, 0.22, 0.2);
       claw.rotation.x = Math.PI;
-      body.add(eye, brow, spike, arm, claw);
+      body.add(socket, eye, brow, spike, shoulder, arm, claw);
     }
-    const legL = makeLeg(-0.18, "#4a5568", 0.18, 0.26, 0.24, 0.3);
-    const legR = makeLeg(0.18, "#4a5568", 0.18, 0.26, 0.24, 0.3);
-    const exhaust = coneMesh(0.1, 0.3, metal, 1.1, 20);
+    const legL = makeLeg(-0.18, GUNMETAL, 0.18, 0.26, 0.24, 0.3);
+    const legR = makeLeg(0.18, GUNMETAL, 0.18, 0.26, 0.24, 0.3);
+    const exhaust = limbMesh(0.055, 0.095, 0.3, STEEL, 14);
     exhaust.position.set(0, 0.9, -0.3);
     exhaust.rotation.x = -0.5;
-    body.add(shell, plate, jaw, mouth, legL, legR, exhaust);
+    const rivets: THREE.Mesh[] = [];
+    for (const ox of [-0.16, 0, 0.16]) {
+      const r = studMesh(0.022, STEEL);
+      r.position.set(ox, 0.5, 0.4);
+      rivets.push(r);
+    }
+    body.add(shell, seam, plate, jaw, mouth, legL, legR, exhaust, ...rivets);
     const hp = buildHpBar(1.35, 0.95);
     group.add(hp.hpGroup);
     return { group, body, legL, legR, hpGroup: hp.hpGroup, hpFill: hp.hpFill, height: 1.15, baseScale: 1 };
   }
 
   if (kind === "gunner") {
-    const primary = "#6a4c93";
-    const trim = "#3d2c5e";
-    const legL = makeLeg(-0.18, metal, 0.16, 0.66, 0.2, 0.68);
-    const legR = makeLeg(0.18, metal, 0.16, 0.66, 0.2, 0.68);
-    const torso = boxMesh(0.56, 0.62, 0.42, primary, 1.08);
+    // Heavy trooper: padded undersuit under painted purple plate, one arm replaced by a
+    // shoulder-mounted barrel assembly fed from a back-mounted drum.
+    const legL = makeLeg(-0.18, CLOTH, 0.16, 0.66, 0.2, 0.68);
+    const legR = makeLeg(0.18, CLOTH, 0.16, 0.66, 0.2, 0.68);
+    const torso = plateMesh(0.56, 0.62, 0.42, PLATE_GUNNER);
     torso.position.y = 0.98;
-    const stripe = boxMesh(0.6, 0.12, 0.46, hazard, 1.08);
+    const chestPlate = plateMesh(0.46, 0.34, 0.08, STEEL_DARK);
+    chestPlate.position.set(0, 1.08, 0.22);
+    const stripe = plateMesh(0.6, 0.12, 0.46, HAZARD_PAINT);
     stripe.position.y = 0.82;
-    const pack = boxMesh(0.36, 0.42, 0.22, trim, 1.08);
+    const pack = plateMesh(0.36, 0.42, 0.22, GUNMETAL);
     pack.position.set(0, 1.1, -0.32);
+    const tank = limbMesh(0.09, 0.09, 0.38, STEEL, 16);
+    tank.rotation.x = Math.PI / 2;
+    tank.position.set(0, 1.16, -0.45);
     const head = new THREE.Group();
     head.position.set(0, 1.5, 0);
-    const helm = sphereMesh(0.27, primary, 1.09);
-    const visor = boxMesh(0.44, 0.15, 0.14, "#20233a", 1.1);
-    visor.position.set(0, 0.02, 0.18);
-    const eye = glowMesh(new THREE.BoxGeometry(0.34, 0.065, 0.05), red);
-    eye.position.set(0, 0.02, 0.26);
-    const ant = cylMesh(0.02, 0.02, 0.32, dark, 1.14, 16);
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.27, 28, 20), PLATE_GUNNER);
+    helm.castShadow = true;
+    helm.receiveShadow = true;
+    const visor = plateMesh(0.44, 0.15, 0.14, GUNMETAL);
+    visor.position.set(0, 0.02, 0.22);
+    const eye = glowMesh(new THREE.BoxGeometry(0.34, 0.06, 0.05), red);
+    eye.position.set(0, 0.02, 0.29);
+    const brow = plateMesh(0.46, 0.07, 0.1, STEEL_DARK);
+    brow.position.set(0, 0.12, 0.24);
+    const ant = limbMesh(0.012, 0.016, 0.32, STEEL, 10);
     ant.position.set(-0.15, 0.4, -0.06);
-    const tip = glowMesh(new THREE.SphereGeometry(0.055, 18, 12), red);
+    const tip = glowMesh(new THREE.SphereGeometry(0.045, 18, 12), red);
     tip.position.set(-0.15, 0.58, -0.06);
-    head.add(helm, visor, eye, ant, tip);
+    head.add(helm, visor, eye, brow, ant, tip);
 
     const armR = new THREE.Group();
     armR.position.set(0.42, 1.12, 0.08);
-    const shoulder = sphereMesh(0.18, trim, 1.1, 20, 14);
-    const cannon = cylMesh(0.13, 0.16, 0.66, metal, 1.08, 24);
+    const shoulder = plateMesh(0.3, 0.26, 0.32, PLATE_GUNNER);
+    shoulder.position.y = 0.04;
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 14), STEEL_DARK);
+    joint.castShadow = true;
+    const housing = plateMesh(0.3, 0.28, 0.42, GUNMETAL);
+    housing.position.set(0, 0, 0.24);
+    const cannon = limbMesh(0.085, 0.1, 0.7, STEEL_DARK, 20);
     cannon.rotation.x = Math.PI / 2;
-    cannon.position.set(0, 0, 0.4);
-    const collar = cylMesh(0.19, 0.19, 0.12, hazard, 1.08, 24);
+    cannon.position.set(0, 0, 0.62);
+    const muzzle = limbMesh(0.13, 0.13, 0.12, BRASS, 20);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, 0, 0.96);
+    const barrelTip = limbMesh(0.07, 0.08, 0.08, GUNMETAL, 16);
+    barrelTip.rotation.x = Math.PI / 2;
+    barrelTip.position.set(0, 0, 1.02);
+    const collar = limbMesh(0.115, 0.115, 0.1, HAZARD_PAINT, 20);
     collar.rotation.x = Math.PI / 2;
-    collar.position.set(0, 0, 0.72);
-    armR.add(shoulder, cannon, collar);
+    collar.position.set(0, 0, 0.5);
+    armR.add(shoulder, joint, housing, cannon, muzzle, barrelTip, collar);
 
     const armL = new THREE.Group();
     armL.position.set(-0.4, 1.18, 0);
-    const armLBox = boxMesh(0.16, 0.52, 0.18, trim, 1.1);
+    const armLBox = limbMesh(0.07, 0.065, 0.5, CLOTH, 14);
     armLBox.position.y = -0.26;
-    const handL = sphereMesh(0.12, primary, 1.12, 20, 14);
+    const bracer = limbMesh(0.085, 0.08, 0.2, STEEL_DARK, 14);
+    bracer.position.y = -0.42;
+    const handL = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 14), RUBBER);
+    handL.castShadow = true;
     handL.position.y = -0.56;
-    armL.add(armLBox, handL);
+    armL.add(armLBox, bracer, handL);
     armL.rotation.x = -0.9;
 
-    body.add(legL, legR, torso, stripe, pack, head, armR, armL);
+    body.add(legL, legR, torso, chestPlate, stripe, pack, tank, head, armR, armL);
     const hp = buildHpBar(2.05, 1.05);
     group.add(hp.hpGroup);
     return { group, body, legL, legR, armL, armR, head, hpGroup: hp.hpGroup, hpFill: hp.hpFill, height: 1.85, baseScale: 1 };
   }
 
   if (kind === "brute") {
-    const primary = "#d05a2a";
-    const trim = "#7a3b1e";
-    const legL = makeLeg(-0.38, trim, 0.34, 0.5, 0.4, 0.58);
-    const legR = makeLeg(0.38, trim, 0.34, 0.5, 0.4, 0.58);
-    const torso = boxMesh(1.3, 1.0, 0.86, primary, 1.06);
+    // Bolted-together brawler: thick rust-orange armour slabs over dark frame steel,
+    // steel shoulder caps and a hazard breastplate with welded chevrons.
+    const legL = makeLeg(-0.38, GUNMETAL, 0.34, 0.5, 0.4, 0.58);
+    const legR = makeLeg(0.38, GUNMETAL, 0.34, 0.5, 0.4, 0.58);
+    const torso = plateMesh(1.3, 1.0, 0.86, PLATE_BRUTE);
     torso.position.y = 1.12;
-    const chest = boxMesh(0.72, 0.52, 0.12, hazard, 1.08);
+    const spine = plateMesh(1.36, 0.18, 0.9, STEEL_DARK);
+    spine.position.y = 1.06;
+    const chest = plateMesh(0.72, 0.52, 0.12, HAZARD_PAINT);
     chest.position.set(0, 1.2, 0.44);
     for (const sx of [-1, 1]) {
-      const stripe = boxMesh(0.12, 0.46, 0.05, INK, false);
+      const stripe = plateMesh(0.12, 0.46, 0.05, GUNMETAL);
       stripe.position.set(sx * 0.16, 1.2, 0.51);
       stripe.rotation.z = 0.5;
-      body.add(stripe);
-      const pad = sphereMesh(0.42, primary, 1.07);
+      const ventPlate = plateMesh(0.5, 0.5, 0.1, STEEL_DARK);
+      ventPlate.position.set(sx * 0.52, 1.28, 0.44);
+      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.42, 30, 22), PLATE_BRUTE);
+      pad.castShadow = true;
+      pad.receiveShadow = true;
       pad.position.set(sx * 0.78, 1.58, 0);
-      const spike = coneMesh(0.14, 0.38, metal, 1.08, 20);
-      spike.position.set(sx * 0.9, 1.98, 0);
+      pad.scale.set(1, 0.82, 1);
+      const pauldronTrim = plateMesh(0.56, 0.12, 0.56, STEEL_DARK);
+      pauldronTrim.position.set(sx * 0.78, 1.88, 0);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.38, 18), STEEL);
+      spike.castShadow = true;
+      spike.position.set(sx * 0.9, 2.08, 0);
       spike.rotation.z = -sx * 0.28;
-      body.add(pad, spike);
+      const bolt = studMesh(0.05, STEEL);
+      bolt.position.set(sx * 0.78, 1.58, 0.42);
+      body.add(stripe, ventPlate, pad, pauldronTrim, spike, bolt);
     }
     const head = new THREE.Group();
     head.position.set(0, 1.78, 0.12);
-    const helm = boxMesh(0.46, 0.32, 0.42, trim, 1.09);
-    for (const sx of [-1, 1]) {
-      const eye = glowMesh(new THREE.BoxGeometry(0.11, 0.07, 0.05), red);
-      eye.position.set(sx * 0.12, 0.02, 0.22);
-      head.add(eye);
-    }
-    const brow = boxMesh(0.5, 0.09, 0.46, hazard, 1.08);
+    const helm = plateMesh(0.46, 0.32, 0.42, GUNMETAL);
+    const brow = plateMesh(0.5, 0.09, 0.46, HAZARD_PAINT);
     brow.position.y = 0.16;
+    for (const sx of [-1, 1]) {
+      const socket = housingMesh(0.16, 0.11, 0.06);
+      socket.position.set(sx * 0.12, 0.02, 0.2);
+      const eye = glowMesh(new THREE.BoxGeometry(0.1, 0.055, 0.05), red);
+      eye.position.set(sx * 0.12, 0.02, 0.235);
+      head.add(socket, eye);
+    }
     head.add(helm, brow);
 
     const armL = new THREE.Group();
     armL.position.set(-0.8, 1.45, 0);
-    const upperL = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 24);
+    const upperL = limbMesh(0.18, 0.2, 0.56, STEEL_DARK, 18);
     upperL.position.y = -0.3;
-    const fistL = sphereMesh(0.36, primary, 1.07, 24, 16);
+    const fistL = new THREE.Mesh(new THREE.SphereGeometry(0.36, 28, 20), PLATE_BRUTE);
+    fistL.castShadow = true;
+    fistL.receiveShadow = true;
     fistL.position.y = -0.72;
+    fistL.scale.set(1, 0.92, 1);
     armL.add(upperL, fistL);
 
     const armR = new THREE.Group();
     armR.position.set(0.8, 1.45, 0);
-    const upperR = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 24);
+    const upperR = limbMesh(0.18, 0.2, 0.56, STEEL_DARK, 18);
     upperR.position.y = -0.3;
-    const fistR = sphereMesh(0.36, primary, 1.07, 24, 16);
+    const fistR = new THREE.Mesh(new THREE.SphereGeometry(0.36, 28, 20), PLATE_BRUTE);
+    fistR.castShadow = true;
+    fistR.receiveShadow = true;
     fistR.position.y = -0.72;
-    const knuckle = boxMesh(0.56, 0.2, 0.3, metal, 1.08);
+    fistR.scale.set(1, 0.92, 1);
+    const knuckle = plateMesh(0.56, 0.2, 0.3, STEEL);
     knuckle.position.set(0, -0.86, 0.16);
-    armR.add(upperR, fistR, knuckle);
+    const knuckleWear = plateMesh(0.62, 0.1, 0.12, GUNMETAL);
+    knuckleWear.position.set(0, -0.86, 0.3);
+    armR.add(upperR, fistR, knuckle, knuckleWear);
 
     for (const sx of [-0.3, 0.3]) {
-      const vent = cylMesh(0.12, 0.14, 0.52, metal, 1.08, 24);
+      const vent = limbMesh(0.1, 0.13, 0.52, STEEL, 18);
       vent.position.set(sx, 1.62, -0.54);
       vent.rotation.x = 0.38;
-      body.add(vent);
+      const ventTip = limbMesh(0.135, 0.135, 0.08, GUNMETAL, 18);
+      ventTip.position.set(sx, 1.71, -0.74);
+      ventTip.rotation.x = 0.38;
+      body.add(vent, ventTip);
     }
-    body.add(legL, legR, torso, chest, head, armL, armR);
+    body.add(legL, legR, torso, spine, chest, head, armL, armR);
     const hp = buildHpBar(2.55, 1.45);
     group.add(hp.hpGroup);
     return { group, body, legL, legR, armL, armR, head, hpGroup: hp.hpGroup, hpFill: hp.hpFill, height: 2.25, baseScale: 1 };
   }
 
-  // FOREMAN — the boss
-  const armor = "#27324a";
-  const trim = "#141b2d";
-  const legL = makeLeg(-0.5, armor, 0.5, 0.86, 0.58, 0.98);
-  const legR = makeLeg(0.5, armor, 0.5, 0.86, 0.58, 0.98);
+  // FOREMAN — the boss. Blued steel and navy plating over a roaring engine block.
+  const legL = makeLeg(-0.5, GUNMETAL, 0.5, 0.86, 0.58, 0.98);
+  const legR = makeLeg(0.5, GUNMETAL, 0.5, 0.86, 0.58, 0.98);
   for (const sx of [-1, 1]) {
-    const boot = boxMesh(0.62, 0.26, 0.86, trim, 1.06);
+    const boot = plateMesh(0.62, 0.26, 0.86, STEEL_DARK);
     boot.position.set(sx * 0.5, 0.13, 0.08);
-    const knee = sphereMesh(0.26, metal, 1.08, 24, 16);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.26, 26, 18), STEEL);
+    knee.castShadow = true;
+    knee.receiveShadow = true;
     knee.position.set(sx * 0.5, 0.82, 0.3);
-    body.add(boot, knee);
+    const kneeCap = plateMesh(0.42, 0.24, 0.16, PLATE_BOSS);
+    kneeCap.position.set(sx * 0.5, 0.86, 0.42);
+    body.add(boot, knee, kneeCap);
   }
-  const torso = boxMesh(1.8, 1.45, 1.05, armor, 1.05);
+  const torso = plateMesh(1.8, 1.45, 1.05, PLATE_BOSS);
   torso.position.y = 1.72;
-  const chest = boxMesh(1.0, 0.62, 0.14, hazard, 1.06);
+  const spineRib = plateMesh(1.86, 0.16, 1.11, STEEL_DARK);
+  spineRib.position.y = 1.34;
+  const chest = plateMesh(1.0, 0.62, 0.14, HAZARD_PAINT);
   chest.position.set(0, 1.92, 0.55);
   for (const sx of [-1, 1]) {
-    const chevron = boxMesh(0.14, 0.56, 0.06, INK, false);
+    const chevron = plateMesh(0.14, 0.56, 0.06, GUNMETAL);
     chevron.position.set(sx * 0.22, 1.92, 0.63);
     chevron.rotation.z = sx * 0.55;
     body.add(chevron);
   }
-  const core = glowMesh(new THREE.SphereGeometry(0.2, 28, 20), red);
-  core.position.set(0, 1.52, 0.56);
-  const belt = boxMesh(1.86, 0.2, 1.1, trim, 1.06);
+  const coreHousing = limbMesh(0.26, 0.26, 0.12, GUNMETAL, 24);
+  coreHousing.rotation.x = Math.PI / 2;
+  coreHousing.position.set(0, 1.48, 0.52);
+  const core = glowMesh(new THREE.SphereGeometry(0.16, 28, 20), red);
+  core.position.set(0, 1.48, 0.58);
+  const belt = plateMesh(1.86, 0.2, 1.1, STEEL_DARK);
   belt.position.y = 1.04;
 
   for (const sx of [-1, 1]) {
-    const pauldron = boxMesh(0.72, 0.56, 0.92, armor, 1.06);
+    const pauldron = plateMesh(0.72, 0.56, 0.92, PLATE_BOSS);
     pauldron.position.set(sx * 1.16, 2.32, 0);
-    const trimStrip = boxMesh(0.76, 0.14, 0.96, hazard, 1.07);
+    const trimStrip = plateMesh(0.76, 0.14, 0.96, HAZARD_PAINT);
     trimStrip.position.set(sx * 1.16, 2.06, 0);
-    const spike = coneMesh(0.2, 0.52, hazard, 1.08, 20);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.52, 18), STEEL);
+    spike.castShadow = true;
     spike.position.set(sx * 1.32, 2.76, 0);
     spike.rotation.z = -sx * 0.22;
-    body.add(pauldron, trimStrip, spike);
+    const rivet = studMesh(0.05, STEEL);
+    rivet.position.set(sx * 1.16, 2.36, 0.46);
+    body.add(pauldron, trimStrip, spike, rivet);
   }
 
   const head = new THREE.Group();
   head.position.set(0, 2.76, 0.14);
-  const helm = boxMesh(0.64, 0.5, 0.58, armor, 1.08);
-  const visor = boxMesh(0.52, 0.16, 0.1, "#0e1320", 1.1);
+  const helm = plateMesh(0.64, 0.5, 0.58, PLATE_BOSS);
+  const visor = plateMesh(0.52, 0.16, 0.1, GUNMETAL);
   visor.position.set(0, 0.03, 0.28);
   for (const sx of [-1, 1]) {
-    const eye = glowMesh(new THREE.BoxGeometry(0.16, 0.07, 0.05), red);
+    const eye = glowMesh(new THREE.BoxGeometry(0.15, 0.06, 0.05), red);
     eye.position.set(sx * 0.13, 0.03, 0.34);
-    head.add(eye);
-    const pipe = cylMesh(0.09, 0.11, 0.72, metal, 1.09, 24);
+    const socket = housingMesh(0.2, 0.1, 0.06);
+    socket.position.set(sx * 0.13, 0.03, 0.3);
+    head.add(eye, socket);
+    const pipe = limbMesh(0.09, 0.11, 0.72, STEEL, 18);
     pipe.position.set(sx * 0.3, 0.36, -0.24);
-    const pipeTip = cylMesh(0.12, 0.12, 0.12, hazard, 1.09, 24);
+    const pipeTip = limbMesh(0.12, 0.12, 0.12, BRASS, 18);
     pipeTip.position.set(sx * 0.3, 0.74, -0.24);
     head.add(pipe, pipeTip);
   }
-  const jaw = boxMesh(0.48, 0.15, 0.18, hazard, 1.08);
+  const jaw = plateMesh(0.48, 0.15, 0.18, HAZARD_PAINT);
   jaw.position.set(0, -0.2, 0.32);
   head.add(helm, visor, jaw);
 
   const armL = new THREE.Group();
   armL.position.set(-1.16, 2.2, 0);
-  const upperL = boxMesh(0.44, 0.86, 0.52, armor, 1.07);
+  const upperL = plateMesh(0.44, 0.86, 0.52, PLATE_BOSS);
   upperL.position.y = -0.44;
-  const foreL = boxMesh(0.52, 0.54, 0.64, metal, 1.07);
+  const elbowL = new THREE.Mesh(new THREE.SphereGeometry(0.24, 22, 16), STEEL_DARK);
+  elbowL.castShadow = true;
+  elbowL.position.y = -0.86;
+  const foreL = plateMesh(0.52, 0.54, 0.64, STEEL);
   foreL.position.y = -1.02;
-  const fistL = boxMesh(0.62, 0.44, 0.68, armor, 1.07);
+  const fistL = plateMesh(0.62, 0.44, 0.68, PLATE_BOSS);
   fistL.position.y = -1.4;
   for (const ox of [-0.2, 0, 0.2]) {
-    const claw = coneMesh(0.09, 0.42, metal, 1.1, 20);
+    const claw = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 12), STEEL);
+    claw.castShadow = true;
     claw.position.set(ox, -1.78, 0.04);
     claw.rotation.x = Math.PI;
     armL.add(claw);
   }
-  armL.add(upperL, foreL, fistL);
+  armL.add(upperL, elbowL, foreL, fistL);
 
   const armR = new THREE.Group();
   armR.position.set(1.16, 2.2, 0);
-  const upperR = boxMesh(0.44, 0.86, 0.52, armor, 1.07);
+  const upperR = plateMesh(0.44, 0.86, 0.52, PLATE_BOSS);
   upperR.position.y = -0.44;
-  const handle = cylMesh(0.11, 0.11, 0.9, trim, 1.08, 24);
+  const handle = limbMesh(0.1, 0.1, 0.9, GUNMETAL, 18);
   handle.position.y = -1.0;
-  const hammer = boxMesh(0.86, 0.58, 0.66, metal, 1.06);
+  const hammer = plateMesh(0.86, 0.58, 0.66, STEEL);
   hammer.position.y = -1.46;
-  const hammerBand = boxMesh(0.9, 0.16, 0.7, hazard, 1.07);
+  const hammerBand = plateMesh(0.9, 0.16, 0.7, HAZARD_PAINT);
   hammerBand.position.y = -1.46;
-  armR.add(upperR, handle, hammer, hammerBand);
+  const hammerFace = plateMesh(0.3, 0.5, 0.12, STEEL_DARK);
+  hammerFace.position.set(0, -1.46, 0.36);
+  armR.add(upperR, handle, hammer, hammerBand, hammerFace);
   armR.rotation.x = -0.3;
 
-  const engine = boxMesh(0.96, 0.74, 0.56, trim, 1.06);
+  const engine = plateMesh(0.96, 0.74, 0.56, GUNMETAL);
   engine.position.set(0, 2.02, -0.72);
+  const engineGrill = plateMesh(0.7, 0.4, 0.08, STEEL_DARK);
+  engineGrill.position.set(0, 2.02, -1.02);
+  body.add(engine, engineGrill);
   for (const ox of [-0.28, 0.28]) {
-    const smokestack = cylMesh(0.11, 0.13, 0.7, metal, 1.08, 24);
+    const smokestack = limbMesh(0.1, 0.13, 0.7, STEEL, 18);
     smokestack.position.set(ox, 2.6, -0.76);
-    body.add(smokestack);
+    const stackCap = limbMesh(0.14, 0.14, 0.1, BRASS, 18);
+    stackCap.position.set(ox, 2.94, -0.76);
+    body.add(smokestack, stackCap);
   }
-  body.add(legL, legR, torso, chest, core, belt, head, armL, armR, engine);
+  body.add(legL, legR, torso, spineRib, chest, coreHousing, core, belt, head, armL, armR, engine);
   const hp = buildHpBar(3.65, 2.0);
   group.add(hp.hpGroup);
   return { group, body, legL, legR, armL, armR, head, hpGroup: hp.hpGroup, hpFill: hp.hpFill, height: 3.4, baseScale: 1 };
