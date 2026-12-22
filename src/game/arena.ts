@@ -337,7 +337,7 @@ function buildTower(): THREE.Group {
   const roof = coneMesh(2.7, 1.3, "#f2543d", 1.05, 4);
   roof.position.y = 7.6;
   roof.rotation.y = Math.PI / 4;
-  const lamp = sphereMesh(0.26, "#ffd166", 1.1, 10, 8);
+  const lamp = sphereMesh(0.26, "#ffd166", 1.1, 20, 14);
   lamp.position.set(0, 6.95, 1.45);
   const rail = boxMesh(3.4, 0.55, 0.16, wood, 1.06);
   rail.position.set(0, 6.85, 1.62);
@@ -355,7 +355,7 @@ function buildWreckCar(): THREE.Group {
   roofRack.position.set(-0.15, 1.7, 0);
   for (const sx of [-0.85, 0.85]) {
     for (const sz of [-0.7, 0.7]) {
-      const wheel = cylMesh(0.36, 0.36, 0.24, "#2b2d42", 1.08, 12);
+      const wheel = cylMesh(0.36, 0.36, 0.24, "#2b2d42", 1.08, 28);
       wheel.rotation.x = Math.PI / 2;
       wheel.position.set(sx, 0.36, sz);
       g.add(wheel);
@@ -368,10 +368,10 @@ function buildWreckCar(): THREE.Group {
 
 function buildBarrel(color: string): THREE.Group {
   const g = new THREE.Group();
-  const drum = cylMesh(0.48, 0.48, 1.15, color, 1.07, 12);
+  const drum = cylMesh(0.48, 0.48, 1.15, color, 1.07, 28);
   drum.position.y = 0.58;
   for (const y of [0.28, 0.9]) {
-    const band = cylMesh(0.51, 0.51, 0.1, "#2b2d42", 1.06, 12);
+    const band = cylMesh(0.51, 0.51, 0.1, "#2b2d42", 1.06, 28);
     band.position.y = y;
     g.add(band);
   }
@@ -395,7 +395,7 @@ function buildTireStack(seed: number): THREE.Group {
   const g = new THREE.Group();
   const rnd = mulberry32(seed);
   for (let i = 0; i < 3; i++) {
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.22, 8, 16), toon("#2f3446"));
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.22, 16, 40), toon("#2f3446"));
     tire.castShadow = true;
     tire.receiveShadow = true;
     tire.rotation.x = Math.PI / 2;
@@ -488,7 +488,7 @@ function buildBarricade(): THREE.Group {
   rail.position.y = 1.42;
   g.add(rail);
   for (const sx of [-1.0, 1.0]) {
-    const lamp = sphereMesh(0.13, "#ffd166", 1.12, 10, 8);
+    const lamp = sphereMesh(0.13, "#ffd166", 1.12, 20, 14);
     lamp.position.set(sx, 1.62, 0);
     g.add(lamp);
   }
@@ -510,7 +510,7 @@ function buildRockPile(radius: number, seed: number): THREE.Group {
 
   const makeRock = (r: number, squash: number): THREE.Mesh => {
     const rock = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(r, 0),
+      new THREE.DodecahedronGeometry(r, 1),
       toon(tones[Math.floor(rnd() * tones.length)]),
     );
     rock.castShadow = true;
@@ -573,7 +573,7 @@ export function buildArena(scene: THREE.Scene): Arena {
   ownedTextures.push(floorTex);
   const floorMat = new THREE.MeshToonMaterial({ map: floorTex });
   ownedMaterials.push(floorMat);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_RADIUS, 96), floorMat);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_RADIUS, 128), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
@@ -582,7 +582,7 @@ export function buildArena(scene: THREE.Scene): Arena {
   ownedTextures.push(sandTex);
   const sandMat = new THREE.MeshBasicMaterial({ map: sandTex, color: "#e8bd83" });
   ownedMaterials.push(sandMat);
-  const sand = new THREE.Mesh(new THREE.CircleGeometry(360, 64), sandMat);
+  const sand = new THREE.Mesh(new THREE.CircleGeometry(360, 96), sandMat);
   sand.rotation.x = -Math.PI / 2;
   sand.position.y = -0.06;
   group.add(sand);
@@ -604,15 +604,15 @@ export function buildArena(scene: THREE.Scene): Arena {
     const sa = ((i + 0.5) / RIM_SEGMENTS) * Math.PI * 2;
     const px = Math.sin(sa) * (RIM_RADIUS + 0.04);
     const pz = Math.cos(sa) * (RIM_RADIUS + 0.04);
-    const post = cylMesh(0.2, 0.25, 1.55, "#39415a", 1.08, 8);
+    const post = cylMesh(0.2, 0.25, 1.55, "#39415a", 1.08, 24);
     post.position.set(px, 0.78, pz);
     group.add(post);
-    const cap = sphereMesh(0.26, "#f5a524", 1.1, 10, 8);
+    const cap = sphereMesh(0.26, "#f5a524", 1.1, 20, 14);
     cap.position.set(px, 1.62, pz);
     group.add(cap);
 
     if ((i + 1) % 6 === 0) {
-      const pole = cylMesh(0.06, 0.06, 2.6, "#39415a", 1.1, 6);
+      const pole = cylMesh(0.06, 0.06, 2.6, "#39415a", 1.1, 18);
       pole.position.set(px, 3.0, pz);
       group.add(pole);
       const tx = Math.cos(sa);
@@ -722,7 +722,7 @@ export function buildArena(scene: THREE.Scene): Arena {
     { a: 5.5, d: 84, h: 14, r: 3.4, c: "#a9643f" },
   ];
   for (const sp of spireData) {
-    const rock = coneMesh(sp.r, sp.h, sp.c, 1.06, 6);
+    const rock = coneMesh(sp.r, sp.h, sp.c, 1.06, 20);
     rock.position.set(Math.sin(sp.a) * sp.d, sp.h / 2 - 0.3, Math.cos(sp.a) * sp.d);
     rock.rotation.y = sp.a * 2.1;
     group.add(rock);
@@ -750,10 +750,10 @@ export function buildArena(scene: THREE.Scene): Arena {
     const tone = mesaTones[i % mesaTones.length];
     const x = Math.sin(m.a) * m.d;
     const z = Math.cos(m.a) * m.d;
-    const base = cylMesh(m.r * 0.82, m.r * 1.18, m.h, tone.c, 1.035, 9);
+    const base = cylMesh(m.r * 0.82, m.r * 1.18, m.h, tone.c, 1.035, 28);
     base.position.set(x, m.h / 2 - 0.2, z);
     base.rotation.y = m.a * 1.7;
-    const cap = cylMesh(m.r * 0.66, m.r * 0.86, m.h * 0.2, tone.cap, 1.05, 9);
+    const cap = cylMesh(m.r * 0.66, m.r * 0.86, m.h * 0.2, tone.cap, 1.05, 28);
     cap.position.set(x, m.h + m.h * 0.09 - 0.2, z);
     cap.rotation.y = base.rotation.y;
     group.add(base, cap);
@@ -762,12 +762,12 @@ export function buildArena(scene: THREE.Scene): Arena {
   // ---- sky dressing: sun + clouds
   const sunMat = new THREE.MeshBasicMaterial({ color: "#ffe27a", fog: false });
   ownedMaterials.push(sunMat);
-  const sun = new THREE.Mesh(new THREE.CircleGeometry(24, 40), sunMat);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(24, 64), sunMat);
   sun.position.set(-116, 113, -190);
   sun.lookAt(0, 4, 0);
   const haloMat = new THREE.MeshBasicMaterial({ color: "#fbe9a6", fog: false });
   ownedMaterials.push(haloMat);
-  const halo = new THREE.Mesh(new THREE.CircleGeometry(35, 40), haloMat);
+  const halo = new THREE.Mesh(new THREE.CircleGeometry(35, 64), haloMat);
   halo.position.set(-128, 122, -206);
   halo.lookAt(0, 4, 0);
   group.add(halo, sun);
@@ -789,7 +789,7 @@ export function buildArena(scene: THREE.Scene): Arena {
   for (const def of cloudDefs) {
     const cg = new THREE.Group();
     for (const [px, py, pz, r] of puffs) {
-      const puff = sphereMesh(r, "#fdf8ea", 1.035, 10, 8);
+      const puff = sphereMesh(r, "#fdf8ea", 1.035, 20, 14);
       puff.castShadow = false;
       puff.receiveShadow = false;
       puff.position.set(px, py, pz);

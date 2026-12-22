@@ -69,7 +69,7 @@ export function boxMesh(w: number, h: number, d: number, color: string, ink: Ink
   return m;
 }
 
-export function cylMesh(rt: number, rb: number, h: number, color: string, ink: InkOpt = 1.07, seg = 12): THREE.Mesh {
+export function cylMesh(rt: number, rb: number, h: number, color: string, ink: InkOpt = 1.07, seg = 24): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), toon(color));
   m.castShadow = true;
   m.receiveShadow = true;
@@ -77,7 +77,7 @@ export function cylMesh(rt: number, rb: number, h: number, color: string, ink: I
   return m;
 }
 
-export function sphereMesh(r: number, color: string, ink: InkOpt = 1.08, ws = 14, hs = 10): THREE.Mesh {
+export function sphereMesh(r: number, color: string, ink: InkOpt = 1.08, ws = 24, hs = 16): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), toon(color));
   m.castShadow = true;
   m.receiveShadow = true;
@@ -85,7 +85,7 @@ export function sphereMesh(r: number, color: string, ink: InkOpt = 1.08, ws = 14
   return m;
 }
 
-export function coneMesh(r: number, h: number, color: string, ink: InkOpt = 1.08, seg = 8): THREE.Mesh {
+export function coneMesh(r: number, h: number, color: string, ink: InkOpt = 1.08, seg = 20): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg), toon(color));
   m.castShadow = true;
   m.receiveShadow = true;
@@ -168,20 +168,20 @@ export function buildHero(classId: ClassId): HeroRig {
     body.add(pack, lamp);
   } else if (classId === "bram") {
     for (const sx of [-0.24, 0.24]) {
-      const pipe = cylMesh(0.1, 0.12, 0.56, "#55607a", 1.08, 10);
+      const pipe = cylMesh(0.1, 0.12, 0.56, "#55607a", 1.08, 24);
       pipe.position.set(sx, 1.56, -0.38);
       pipe.rotation.x = -0.28;
       body.add(pipe);
-      const cap = cylMesh(0.12, 0.12, 0.1, dark, 1.08, 10);
+      const cap = cylMesh(0.12, 0.12, 0.1, dark, 1.08, 24);
       cap.position.set(sx, 1.83, -0.46);
       cap.rotation.x = -0.28;
       body.add(cap);
     }
   } else if (classId === "sable") {
-    const pack = cylMesh(0.2, 0.2, 0.2, trim, 1.08, 10);
+    const pack = cylMesh(0.2, 0.2, 0.2, trim, 1.08, 24);
     pack.rotation.x = Math.PI / 2;
     pack.position.set(0, 1.25, -0.34);
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 6, 18), flat(accent));
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 12, 32), flat(accent));
     halo.position.set(0, 1.25, -0.46);
     body.add(pack, halo);
   } else {
@@ -199,7 +199,7 @@ export function buildHero(classId: ClassId): HeroRig {
       const pad = boxMesh(0.44, 0.3, 0.58, trim, 1.08);
       pad.position.set(sx * (torsoW / 2 + 0.14), 1.44, 0);
       body.add(pad);
-      const stud = coneMesh(0.09, 0.2, accent, 1.1, 6);
+      const stud = coneMesh(0.09, 0.2, accent, 1.1, 20);
       stud.position.set(sx * (torsoW / 2 + 0.14), 1.66, 0);
       body.add(stud);
     } else {
@@ -214,7 +214,7 @@ export function buildHero(classId: ClassId): HeroRig {
   armL.position.set(-(torsoW / 2 + 0.12), 1.4, 0);
   const armLMesh = boxMesh(classId === "bram" ? 0.26 : 0.2, 0.5, 0.24, primary, 1.09);
   armLMesh.position.y = -0.26;
-  const handL = sphereMesh(0.13, dark, 1.12, 10, 8);
+  const handL = sphereMesh(0.13, dark, 1.12, 20, 14);
   handL.position.y = -0.55;
   armL.add(armLMesh, handL);
   body.add(armL);
@@ -234,7 +234,7 @@ export function buildHero(classId: ClassId): HeroRig {
   // Head
   const head = new THREE.Group();
   head.position.set(0, 1.72, 0);
-  const neck = cylMesh(0.14, 0.17, 0.18, dark, 1.1, 10);
+  const neck = cylMesh(0.14, 0.17, 0.18, dark, 1.1, 24);
   neck.position.y = -0.3;
 
   if (classId === "bolt") {
@@ -244,11 +244,11 @@ export function buildHero(classId: ClassId): HeroRig {
     visor.position.set(0, 0.03, 0.25);
     const eye = boxMesh(0.32, 0.07, 0.05, accent, 1.12);
     eye.position.set(0, 0.04, 0.3);
-    const ant = cylMesh(0.025, 0.025, 0.36, dark, 1.14, 6);
+    const ant = cylMesh(0.025, 0.025, 0.36, dark, 1.14, 18);
     ant.position.set(0.16, 0.42, 0);
-    const tip = sphereMesh(0.075, accent, 1.14, 10, 8);
+    const tip = sphereMesh(0.075, accent, 1.14, 20, 14);
     tip.position.set(0.16, 0.62, 0);
-    const earL = cylMesh(0.09, 0.09, 0.08, accent, 1.1, 10);
+    const earL = cylMesh(0.09, 0.09, 0.08, accent, 1.1, 24);
     earL.rotation.z = Math.PI / 2;
     earL.position.set(-0.3, 0.04, 0);
     const earR = earL.clone();
@@ -261,7 +261,7 @@ export function buildHero(classId: ClassId): HeroRig {
     const eye = boxMesh(0.3, 0.055, 0.05, accent, 1.14);
     eye.position.set(0, 0.04, 0.27);
     for (const sx of [-1, 1]) {
-      const fin = coneMesh(0.13, 0.44, trim, 1.1, 6);
+      const fin = coneMesh(0.13, 0.44, trim, 1.1, 20);
       fin.position.set(sx * 0.22, 0.4, -0.02);
       fin.rotation.z = -sx * 0.38;
       head.add(fin);
@@ -305,7 +305,7 @@ export function buildHero(classId: ClassId): HeroRig {
 
   // Ground ring in the hero color
   const ringMat = new THREE.MeshBasicMaterial({ color: cls.color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.64, 0.8, 40), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.64, 0.8, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
   group.add(ring);
@@ -330,7 +330,7 @@ export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId): THRE
 
   if (archetype === "sidearm") {
     add(boxMesh(0.16, 0.22, 0.42, body, 1.1), 0, 0.08, 0.12);
-    const barrel = add(cylMesh(0.055, 0.055, 0.28, metal, 1.12, 10), 0, 0.11, 0.44);
+    const barrel = add(cylMesh(0.055, 0.055, 0.28, metal, 1.12, 24), 0, 0.11, 0.44);
     barrel.rotation.x = Math.PI / 2;
     add(boxMesh(0.175, 0.07, 0.2, accent, 1.12), 0, 0.205, 0.08);
     const handle = add(boxMesh(0.13, 0.27, 0.16, grip, 1.12), 0, -0.12, -0.05);
@@ -338,17 +338,17 @@ export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId): THRE
   } else if (archetype === "repeater") {
     add(boxMesh(0.2, 0.24, 0.66, body, 1.08), 0, 0.08, 0.2);
     for (const ox of [-0.07, 0, 0.07]) {
-      const b = add(cylMesh(0.045, 0.045, 0.46, metal, 1.12, 8), ox, 0.1, 0.68);
+      const b = add(cylMesh(0.045, 0.045, 0.46, metal, 1.12, 24), ox, 0.1, 0.68);
       b.rotation.x = Math.PI / 2;
     }
-    const drum = add(cylMesh(0.17, 0.17, 0.26, accent, 1.08, 12), 0, -0.07, 0.16);
+    const drum = add(cylMesh(0.17, 0.17, 0.26, accent, 1.08, 28), 0, -0.07, 0.16);
     drum.rotation.z = Math.PI / 2;
     add(boxMesh(0.16, 0.18, 0.3, grip, 1.1), 0, 0.03, -0.28);
     const handle = add(boxMesh(0.13, 0.25, 0.15, grip, 1.12), 0, -0.15, -0.02);
     handle.rotation.x = 0.2;
   } else if (archetype === "scattergun") {
     for (const ox of [-0.085, 0.085]) {
-      const b = add(cylMesh(0.072, 0.072, 0.74, metal, 1.1, 10), ox, 0.1, 0.4);
+      const b = add(cylMesh(0.072, 0.072, 0.74, metal, 1.1, 24), ox, 0.1, 0.4);
       b.rotation.x = Math.PI / 2;
     }
     add(boxMesh(0.32, 0.22, 0.4, body, 1.08), 0, 0.05, 0.0);
@@ -357,22 +357,22 @@ export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId): THRE
     const handle = add(boxMesh(0.14, 0.27, 0.3, grip, 1.08), 0, -0.08, -0.3);
     handle.rotation.x = 0.3;
   } else if (archetype === "longrifle") {
-    const b = add(cylMesh(0.05, 0.05, 1.16, metal, 1.1, 10), 0, 0.12, 0.58);
+    const b = add(cylMesh(0.05, 0.05, 1.16, metal, 1.1, 24), 0, 0.12, 0.58);
     b.rotation.x = Math.PI / 2;
-    const muzzle = add(cylMesh(0.085, 0.07, 0.16, accent, 1.1, 10), 0, 0.12, 1.16);
+    const muzzle = add(cylMesh(0.085, 0.07, 0.16, accent, 1.1, 24), 0, 0.12, 1.16);
     muzzle.rotation.x = Math.PI / 2;
     add(boxMesh(0.2, 0.2, 0.72, body, 1.08), 0, 0.08, 0.04);
     add(boxMesh(0.19, 0.22, 0.42, grip, 1.08), 0, 0.0, -0.42);
-    const scope = add(cylMesh(0.075, 0.075, 0.44, accent, 1.1, 10), 0, 0.32, 0.06);
+    const scope = add(cylMesh(0.075, 0.075, 0.44, accent, 1.1, 24), 0, 0.32, 0.06);
     scope.rotation.x = Math.PI / 2;
     add(boxMesh(0.06, 0.12, 0.08, body, 1.12), 0, 0.22, 0.0);
     add(boxMesh(0.06, 0.12, 0.08, body, 1.12), 0, 0.22, 0.18);
   } else {
-    const barrel = add(cylMesh(0.17, 0.17, 0.5, body, 1.07, 12), 0, 0.12, 0.3);
+    const barrel = add(cylMesh(0.17, 0.17, 0.5, body, 1.07, 28), 0, 0.12, 0.3);
     barrel.rotation.x = Math.PI / 2;
-    const ring = add(cylMesh(0.21, 0.21, 0.1, accent, 1.08, 12), 0, 0.12, 0.56);
+    const ring = add(cylMesh(0.21, 0.21, 0.1, accent, 1.08, 28), 0, 0.12, 0.56);
     ring.rotation.x = Math.PI / 2;
-    const drum = add(cylMesh(0.22, 0.22, 0.26, metal, 1.07, 12), 0, 0.06, -0.02);
+    const drum = add(cylMesh(0.22, 0.22, 0.26, metal, 1.07, 28), 0, 0.06, -0.02);
     drum.rotation.z = Math.PI / 2;
     add(boxMesh(0.28, 0.24, 0.36, body, 1.08), 0, 0.06, -0.14);
     const handle = add(boxMesh(0.14, 0.27, 0.16, grip, 1.1), 0, -0.15, -0.16);
@@ -445,25 +445,25 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     const mouth = boxMesh(0.36, 0.06, 0.06, dark, false);
     mouth.position.set(0, 0.35, 0.39);
     for (const sx of [-1, 1]) {
-      const eye = glowMesh(new THREE.SphereGeometry(0.085, 10, 8), red);
+      const eye = glowMesh(new THREE.SphereGeometry(0.085, 20, 14), red);
       eye.position.set(sx * 0.16, 0.68, 0.32);
       const brow = boxMesh(0.2, 0.055, 0.06, dark, 1.12);
       brow.position.set(sx * 0.15, 0.82, 0.33);
       brow.rotation.z = -sx * 0.42;
-      const spike = coneMesh(0.1, 0.28, "#4a5568", 1.1, 6);
+      const spike = coneMesh(0.1, 0.28, "#4a5568", 1.1, 20);
       spike.position.set(sx * 0.38, 0.86, 0);
       spike.rotation.z = -sx * 0.4;
       const arm = boxMesh(0.14, 0.34, 0.2, "#4a5568", 1.1);
       arm.position.set(sx * 0.46, 0.52, 0.1);
       arm.rotation.z = -sx * 0.18;
-      const claw = coneMesh(0.1, 0.26, metal, 1.1, 6);
+      const claw = coneMesh(0.1, 0.26, metal, 1.1, 20);
       claw.position.set(sx * 0.5, 0.24, 0.2);
       claw.rotation.x = Math.PI;
       body.add(eye, brow, spike, arm, claw);
     }
     const legL = makeLeg(-0.18, "#4a5568", 0.18, 0.26, 0.24, 0.3);
     const legR = makeLeg(0.18, "#4a5568", 0.18, 0.26, 0.24, 0.3);
-    const exhaust = coneMesh(0.1, 0.3, metal, 1.1, 6);
+    const exhaust = coneMesh(0.1, 0.3, metal, 1.1, 20);
     exhaust.position.set(0, 0.9, -0.3);
     exhaust.rotation.x = -0.5;
     body.add(shell, plate, jaw, mouth, legL, legR, exhaust);
@@ -490,19 +490,19 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     visor.position.set(0, 0.02, 0.18);
     const eye = glowMesh(new THREE.BoxGeometry(0.34, 0.065, 0.05), red);
     eye.position.set(0, 0.02, 0.26);
-    const ant = cylMesh(0.02, 0.02, 0.32, dark, 1.14, 5);
+    const ant = cylMesh(0.02, 0.02, 0.32, dark, 1.14, 16);
     ant.position.set(-0.15, 0.4, -0.06);
-    const tip = glowMesh(new THREE.SphereGeometry(0.055, 8, 6), red);
+    const tip = glowMesh(new THREE.SphereGeometry(0.055, 18, 12), red);
     tip.position.set(-0.15, 0.58, -0.06);
     head.add(helm, visor, eye, ant, tip);
 
     const armR = new THREE.Group();
     armR.position.set(0.42, 1.12, 0.08);
-    const shoulder = sphereMesh(0.18, trim, 1.1, 10, 8);
-    const cannon = cylMesh(0.13, 0.16, 0.66, metal, 1.08, 10);
+    const shoulder = sphereMesh(0.18, trim, 1.1, 20, 14);
+    const cannon = cylMesh(0.13, 0.16, 0.66, metal, 1.08, 24);
     cannon.rotation.x = Math.PI / 2;
     cannon.position.set(0, 0, 0.4);
-    const collar = cylMesh(0.19, 0.19, 0.12, hazard, 1.08, 10);
+    const collar = cylMesh(0.19, 0.19, 0.12, hazard, 1.08, 24);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 0, 0.72);
     armR.add(shoulder, cannon, collar);
@@ -511,7 +511,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     armL.position.set(-0.4, 1.18, 0);
     const armLBox = boxMesh(0.16, 0.52, 0.18, trim, 1.1);
     armLBox.position.y = -0.26;
-    const handL = sphereMesh(0.12, primary, 1.12, 10, 8);
+    const handL = sphereMesh(0.12, primary, 1.12, 20, 14);
     handL.position.y = -0.56;
     armL.add(armLBox, handL);
     armL.rotation.x = -0.9;
@@ -538,7 +538,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
       body.add(stripe);
       const pad = sphereMesh(0.42, primary, 1.07);
       pad.position.set(sx * 0.78, 1.58, 0);
-      const spike = coneMesh(0.14, 0.38, metal, 1.08, 6);
+      const spike = coneMesh(0.14, 0.38, metal, 1.08, 20);
       spike.position.set(sx * 0.9, 1.98, 0);
       spike.rotation.z = -sx * 0.28;
       body.add(pad, spike);
@@ -557,24 +557,24 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
 
     const armL = new THREE.Group();
     armL.position.set(-0.8, 1.45, 0);
-    const upperL = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 10);
+    const upperL = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 24);
     upperL.position.y = -0.3;
-    const fistL = sphereMesh(0.36, primary, 1.07, 12, 9);
+    const fistL = sphereMesh(0.36, primary, 1.07, 24, 16);
     fistL.position.y = -0.72;
     armL.add(upperL, fistL);
 
     const armR = new THREE.Group();
     armR.position.set(0.8, 1.45, 0);
-    const upperR = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 10);
+    const upperR = cylMesh(0.2, 0.2, 0.56, trim, 1.08, 24);
     upperR.position.y = -0.3;
-    const fistR = sphereMesh(0.36, primary, 1.07, 12, 9);
+    const fistR = sphereMesh(0.36, primary, 1.07, 24, 16);
     fistR.position.y = -0.72;
     const knuckle = boxMesh(0.56, 0.2, 0.3, metal, 1.08);
     knuckle.position.set(0, -0.86, 0.16);
     armR.add(upperR, fistR, knuckle);
 
     for (const sx of [-0.3, 0.3]) {
-      const vent = cylMesh(0.12, 0.14, 0.52, metal, 1.08, 8);
+      const vent = cylMesh(0.12, 0.14, 0.52, metal, 1.08, 24);
       vent.position.set(sx, 1.62, -0.54);
       vent.rotation.x = 0.38;
       body.add(vent);
@@ -593,7 +593,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
   for (const sx of [-1, 1]) {
     const boot = boxMesh(0.62, 0.26, 0.86, trim, 1.06);
     boot.position.set(sx * 0.5, 0.13, 0.08);
-    const knee = sphereMesh(0.26, metal, 1.08, 12, 9);
+    const knee = sphereMesh(0.26, metal, 1.08, 24, 16);
     knee.position.set(sx * 0.5, 0.82, 0.3);
     body.add(boot, knee);
   }
@@ -607,7 +607,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     chevron.rotation.z = sx * 0.55;
     body.add(chevron);
   }
-  const core = glowMesh(new THREE.SphereGeometry(0.2, 12, 10), red);
+  const core = glowMesh(new THREE.SphereGeometry(0.2, 28, 20), red);
   core.position.set(0, 1.52, 0.56);
   const belt = boxMesh(1.86, 0.2, 1.1, trim, 1.06);
   belt.position.y = 1.04;
@@ -617,7 +617,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     pauldron.position.set(sx * 1.16, 2.32, 0);
     const trimStrip = boxMesh(0.76, 0.14, 0.96, hazard, 1.07);
     trimStrip.position.set(sx * 1.16, 2.06, 0);
-    const spike = coneMesh(0.2, 0.52, hazard, 1.08, 6);
+    const spike = coneMesh(0.2, 0.52, hazard, 1.08, 20);
     spike.position.set(sx * 1.32, 2.76, 0);
     spike.rotation.z = -sx * 0.22;
     body.add(pauldron, trimStrip, spike);
@@ -632,9 +632,9 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     const eye = glowMesh(new THREE.BoxGeometry(0.16, 0.07, 0.05), red);
     eye.position.set(sx * 0.13, 0.03, 0.34);
     head.add(eye);
-    const pipe = cylMesh(0.09, 0.11, 0.72, metal, 1.09, 8);
+    const pipe = cylMesh(0.09, 0.11, 0.72, metal, 1.09, 24);
     pipe.position.set(sx * 0.3, 0.36, -0.24);
-    const pipeTip = cylMesh(0.12, 0.12, 0.12, hazard, 1.09, 8);
+    const pipeTip = cylMesh(0.12, 0.12, 0.12, hazard, 1.09, 24);
     pipeTip.position.set(sx * 0.3, 0.74, -0.24);
     head.add(pipe, pipeTip);
   }
@@ -651,7 +651,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
   const fistL = boxMesh(0.62, 0.44, 0.68, armor, 1.07);
   fistL.position.y = -1.4;
   for (const ox of [-0.2, 0, 0.2]) {
-    const claw = coneMesh(0.09, 0.42, metal, 1.1, 6);
+    const claw = coneMesh(0.09, 0.42, metal, 1.1, 20);
     claw.position.set(ox, -1.78, 0.04);
     claw.rotation.x = Math.PI;
     armL.add(claw);
@@ -662,7 +662,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
   armR.position.set(1.16, 2.2, 0);
   const upperR = boxMesh(0.44, 0.86, 0.52, armor, 1.07);
   upperR.position.y = -0.44;
-  const handle = cylMesh(0.11, 0.11, 0.9, trim, 1.08, 8);
+  const handle = cylMesh(0.11, 0.11, 0.9, trim, 1.08, 24);
   handle.position.y = -1.0;
   const hammer = boxMesh(0.86, 0.58, 0.66, metal, 1.06);
   hammer.position.y = -1.46;
@@ -674,7 +674,7 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
   const engine = boxMesh(0.96, 0.74, 0.56, trim, 1.06);
   engine.position.set(0, 2.02, -0.72);
   for (const ox of [-0.28, 0.28]) {
-    const smokestack = cylMesh(0.11, 0.13, 0.7, metal, 1.08, 8);
+    const smokestack = cylMesh(0.11, 0.13, 0.7, metal, 1.08, 24);
     smokestack.position.set(ox, 2.6, -0.76);
     body.add(smokestack);
   }
@@ -696,7 +696,7 @@ export function buildTurret(color: string): TurretRig {
   const group = new THREE.Group();
   const metal = "#a6b0bf";
   const dark = "#31364f";
-  const base = cylMesh(0.42, 0.58, 0.26, dark, 1.07, 8);
+  const base = cylMesh(0.42, 0.58, 0.26, dark, 1.07, 24);
   base.position.y = 0.13;
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
@@ -705,7 +705,7 @@ export function buildTurret(color: string): TurretRig {
     leg.rotation.y = a;
     group.add(leg);
   }
-  const post = cylMesh(0.14, 0.2, 0.6, color, 1.07, 8);
+  const post = cylMesh(0.14, 0.2, 0.6, color, 1.07, 24);
   post.position.y = 0.56;
   const head = new THREE.Group();
   head.position.y = 1.02;
@@ -713,14 +713,14 @@ export function buildTurret(color: string): TurretRig {
   const eye = glowMesh(new THREE.BoxGeometry(0.3, 0.08, 0.05), "#ffd166");
   eye.position.set(0, 0.05, 0.29);
   for (const ox of [-0.11, 0.11]) {
-    const barrel = cylMesh(0.06, 0.06, 0.62, metal, 1.1, 8);
+    const barrel = cylMesh(0.06, 0.06, 0.62, metal, 1.1, 24);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(ox, 0.0, 0.52);
     head.add(barrel);
   }
-  const dish = cylMesh(0.18, 0.18, 0.05, dark, 1.1, 10);
+  const dish = cylMesh(0.18, 0.18, 0.05, dark, 1.1, 24);
   dish.position.y = 0.24;
-  const glow = glowMesh(new THREE.SphereGeometry(0.09, 10, 8), "#ffd166");
+  const glow = glowMesh(new THREE.SphereGeometry(0.09, 20, 14), "#ffd166");
   glow.position.y = 0.36;
   head.add(shell, eye, dish, glow);
   group.add(base, post, head);
@@ -740,15 +740,15 @@ export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon):
   const group = new THREE.Group();
   const color = kind === "weapon" ? RARITY[rarity].color : kind === "health" ? "#2fbf71" : "#3b9dff";
 
-  const pedestal = cylMesh(0.62, 0.74, 0.12, "#e9c88f", 1.06, 10);
+  const pedestal = cylMesh(0.62, 0.74, 0.12, "#e9c88f", 1.06, 28);
   pedestal.position.y = 0.06;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.06, 8, 30), flat(color));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.06, 16, 56), flat(color));
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.15;
   group.add(pedestal, ring);
 
   const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.5, 3.6, 16, 1, true), beamMat);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.5, 3.6, 40, 4, true), beamMat);
   beam.position.y = 1.9;
   group.add(beam);
 
@@ -759,20 +759,20 @@ export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon):
     gun.scale.setScalar(1.5);
     gun.position.y = -0.08;
     spinner.add(gun);
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 8, 30), flat(color));
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 16, 56), flat(color));
     halo.position.y = -0.55;
     halo.rotation.x = Math.PI / 2;
     spinner.add(halo);
   } else if (kind === "health") {
     const a = boxMesh(0.26, 0.78, 0.26, "#f6fff9", 1.1);
     const b = boxMesh(0.78, 0.26, 0.26, "#f6fff9", 1.1);
-    const back = sphereMesh(0.46, "#2fbf71", 1.08, 16, 12);
+    const back = sphereMesh(0.46, "#2fbf71", 1.08, 28, 20);
     back.scale.set(1, 1, 0.36);
     spinner.add(back, a, b);
   } else {
-    const prism = cylMesh(0.42, 0.42, 0.24, "#3b9dff", 1.08, 6);
+    const prism = cylMesh(0.42, 0.42, 0.24, "#3b9dff", 1.08, 24);
     prism.rotation.x = Math.PI / 2;
-    const inner = cylMesh(0.24, 0.24, 0.28, "#d6f0ff", 1.1, 6);
+    const inner = cylMesh(0.24, 0.24, 0.28, "#d6f0ff", 1.1, 24);
     inner.rotation.x = Math.PI / 2;
     spinner.add(prism, inner);
   }
@@ -806,7 +806,7 @@ export function buildCacheRig(): CacheRig {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.4, 16, 18, 1, true), beamMat);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.4, 16, 48, 8, true), beamMat);
   beam.position.y = 8.6;
   group.add(beam);
 
@@ -817,12 +817,12 @@ export function buildCacheRig(): CacheRig {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const glow = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.7, 40), glowMat);
+  const glow = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.7, 72), glowMat);
   glow.rotation.x = -Math.PI / 2;
   glow.position.y = 0.08;
   group.add(glow);
 
-  const pedestal = cylMesh(1.2, 1.45, 0.2, "#e9c88f", 1.05, 14);
+  const pedestal = cylMesh(1.2, 1.45, 0.2, "#e9c88f", 1.05, 32);
   pedestal.position.y = 0.1;
   const ringMat = new THREE.MeshBasicMaterial({
     color: teal,
@@ -831,7 +831,7 @@ export function buildCacheRig(): CacheRig {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.32, 1.52, 40), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.32, 1.52, 72), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.23;
   group.add(pedestal, ring);
@@ -859,12 +859,12 @@ export function buildCacheRig(): CacheRig {
 /** Shared low-poly geometry for renderer particle/effect pools. */
 export const FX_GEO = {
   particle: new THREE.BoxGeometry(0.16, 0.16, 0.16),
-  ring: new THREE.RingGeometry(0.82, 1, 44),
-  disc: new THREE.CircleGeometry(1, 40),
+  ring: new THREE.RingGeometry(0.82, 1, 64),
+  disc: new THREE.CircleGeometry(1, 64),
   tracers: new THREE.BoxGeometry(1, 1, 1),
-  orb: new THREE.SphereGeometry(0.22, 12, 10),
-  halo: new THREE.SphereGeometry(0.34, 12, 10),
-  flash: new THREE.IcosahedronGeometry(0.3, 0),
+  orb: new THREE.SphereGeometry(0.22, 24, 18),
+  halo: new THREE.SphereGeometry(0.34, 24, 18),
+  flash: new THREE.IcosahedronGeometry(0.3, 1),
 };
 
 export function disposeObject(root: THREE.Object3D): void {
