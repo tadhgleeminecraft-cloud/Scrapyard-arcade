@@ -540,6 +540,7 @@ export interface EnemyRig {
   armL?: THREE.Group;
   armR?: THREE.Group;
   head?: THREE.Group;
+  jaw?: THREE.Group;
   hpGroup: THREE.Group;
   hpFill: THREE.Mesh;
   height: number;
@@ -580,6 +581,7 @@ function makeLeg(pivotX: number, mat: THREE.Material, w: number, h: number, d: n
   const foot = plateMesh(w * 1.12, h * 0.26, d * 1.45, RUBBER);
   foot.position.set(0, -h + h * 0.13, d * 0.16);
   pivot.add(leg, knee, foot);
+  pivot.userData.hipY = hipY;
   return pivot;
 }
 
@@ -602,10 +604,16 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
     seam.castShadow = true;
     const plate = plateMesh(0.46, 0.22, 0.12, STEEL_DARK);
     plate.position.set(0, 0.5, 0.33);
-    const jaw = plateMesh(0.52, 0.17, 0.26, HAZARD_PAINT);
-    jaw.position.set(0, 0.33, 0.25);
+    // Hinged jaw so the bot can snap its maw open when it lunges.
+    const jaw = new THREE.Group();
+    jaw.position.set(0, 0.43, 0.24);
+    const jawPlate = plateMesh(0.52, 0.17, 0.26, HAZARD_PAINT);
+    jawPlate.position.set(0, -0.1, 0.01);
     const mouth = housingMesh(0.36, 0.06, 0.06);
-    mouth.position.set(0, 0.35, 0.39);
+    mouth.position.set(0, -0.08, 0.15);
+    jaw.add(jawPlate, mouth);
+    const armL = new THREE.Group();
+    const armR = new THREE.Group();
     for (const sx of [-1, 1]) {
       const socket = housingMesh(0.2, 0.15, 0.1);
       socket.position.set(sx * 0.16, 0.68, 0.29);
@@ -618,17 +626,20 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
       spike.castShadow = true;
       spike.position.set(sx * 0.37, 0.87, 0);
       spike.rotation.z = -sx * 0.42;
+      body.add(socket, eye, brow, spike);
+      const armPivot = sx < 0 ? armL : armR;
+      armPivot.position.set(sx * 0.43, 0.62, 0.06);
       const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), GUNMETAL);
       shoulder.castShadow = true;
-      shoulder.position.set(sx * 0.43, 0.62, 0.06);
       const arm = limbMesh(0.055, 0.045, 0.32, STEEL_DARK);
-      arm.position.set(sx * 0.46, 0.46, 0.1);
+      arm.position.set(sx * 0.03, -0.16, 0.04);
       arm.rotation.z = -sx * 0.18;
       const claw = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 12), STEEL);
       claw.castShadow = true;
-      claw.position.set(sx * 0.5, 0.22, 0.2);
+      claw.position.set(sx * 0.07, -0.4, 0.14);
       claw.rotation.x = Math.PI;
-      body.add(socket, eye, brow, spike, shoulder, arm, claw);
+      armPivot.add(shoulder, arm, claw);
+      body.add(armPivot);
     }
     const legL = makeLeg(-0.18, GUNMETAL, 0.18, 0.26, 0.24, 0.3);
     const legR = makeLeg(0.18, GUNMETAL, 0.18, 0.26, 0.24, 0.3);
@@ -641,10 +652,22 @@ export function buildEnemy(kind: EnemyKind): EnemyRig {
       r.position.set(ox, 0.5, 0.4);
       rivets.push(r);
     }
-    body.add(shell, seam, plate, jaw, mouth, legL, legR, exhaust, ...rivets);
+    body.add(shell, seam, plate, jaw, legL, legR, exhaust, ...rivets);
     const hp = buildHpBar(1.35, 0.95);
     group.add(hp.hpGroup);
-    return { group, body, legL, legR, hpGroup: hp.hpGroup, hpFill: hp.hpFill, height: 1.15, baseScale: 1 };
+    return {
+      group,
+      body,
+      legL,
+      legR,
+      armL,
+      armR,
+      jaw,
+      hpGroup: hp.hpGroup,
+      hpFill: hp.hpFill,
+      height: 1.15,
+      baseScale: 1,
+    };
   }
 
   if (kind === "gunner") {

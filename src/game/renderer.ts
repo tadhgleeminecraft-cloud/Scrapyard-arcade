@@ -99,7 +99,18 @@ interface OrbSlot {
 interface EnemyView {
   rig: EnemyRig;
   kind: EnemyKind;
+  gait: number; // smoothed 0..1 locomotion blend
+  kick: number; // 0..1 gunner cannon recoil
+  slam: number; // seconds left in a slam / claw follow-through
+  cast: number; // seconds left in a boss volley flare
+  swipe: number; // 0..1 smoothed scrapper lunge
+  lastFire: number; // previous fireTimer, to detect a fresh gunner shot
+  lastPattern: number; // previous boss patternIndex
+  teleWas: boolean; // telegraph active on the previous frame
 }
+
+const SLAM_TIME = 0.55;
+const CAST_TIME = 0.6;
 
 interface DropView {
   rig: DropRig;
@@ -120,6 +131,11 @@ export class GameRenderer {
   // Player weapon viewmodel
   private recoil = 0;
   private readonly heroPos = { x: 0, z: 2 };
+  private heroY = 0;
+  private landDip = 0;
+  private strafe = 0;
+  private lastCamYaw = Math.PI;
+  private yawLag = 0;
 
   // First-person camera: sits at the hero's visor, looking along camYaw
   private camYaw = Math.PI;
@@ -356,6 +372,9 @@ export class GameRenderer {
   /** Snap the view back to the hero's facing, e.g. when a run restarts. */
   resetView(): void {
     this.camYaw = Math.PI;
+    this.lastCamYaw = Math.PI;
+    this.yawLag = 0;
+    this.strafe = 0;
     this.deathFall = 0;
     this.pointerActive = false;
     this.reticleActive = false;
@@ -779,6 +798,26 @@ export class GameRenderer {
       dip = Math.sin(rp * Math.PI);
     }
 
+    // Landing dip: coming down from a jump, the weapon absorbs the touchdown.
+    const fallSpeed = (p.y - this.heroY) / Math.max(0.001, dt);
+    if (this.heroY > 0.02 && p.y <= 0.001 && fallSpeed < -2) this.landDip = 1;
+    this.heroY = p.y;
+    this.landDip = Math.max(0, this.landDip - dt * 4.5);
+    const land = this.landDip * this.landDip;
+
+    // Strafe lean: sideways velocity along the camera's right axis tips the weapon.
+    const rightX = -Math.cos(this.camYaw);
+    const rightZ = Math.sin(this.camYaw);
+    const lateral = p.vx * rightX + p.vz * rightZ;
+    const strafeTarget = p.alive ? clamp(lateral / 9, -1, 1) : 0;
+    this.strafe += (strafeTarget - this.strafe) * (1 - Math.exp(-7 * dt));
+
+    // Turning lag: the weapon trails a fast camera swing.
+    const dyaw = Math.atan2(Math.sin(this.camYaw - this.lastCamYaw), Math.cos(this.camYaw - this.lastCamYaw));
+    this.lastCamYaw = this.camYaw;
+    const yawRate = dt > 0 ? clamp(dyaw / dt, -4, 4) : 0;
+    this.yawLag += (yawRate - this.yawLag) * (1 - Math.exp(-9 * dt));
+
     // Anchor the gun in the lower-right corner of whatever view the lens gives us.
     const halfH = Math.tan((this.camera.fov * Math.PI) / 360);
     const halfW = halfH * (this.width / Math.max(1, this.height));
@@ -791,11 +830,15 @@ export class GameRenderer {
     const bobX = moving ? Math.sin(phase) * 0.016 : 0;
     const bobY = moving ? -Math.abs(Math.sin(phase)) * 0.018 : Math.sin(time * 2.2) * 0.004;
     this.viewRig.position.set(
-      halfW * 0.28 + bobX,
-      -halfH * 0.6 + bobY - dip * 0.2,
-      -0.5 + this.recoil * 0.09,
+      halfW * 0.28 + bobX - this.strafe * 0.022 + this.yawLag * 0.006,
+      -halfH * 0.6 + bobY - dip * 0.2 - land * 0.06,
+      -0.5 + this.recoil * 0.09 - this.strafe * 0.01,
     );
-    this.viewRig.rotation.set(this.recoil * 0.09 - dip * 0.55, Math.PI, dip * 0.35);
+    this.viewRig.rotation.set(
+      this.recoil * 0.09 - dip * 0.55 - land * 0.12 + this.yawLag * 0.012,
+      Math.PI,
+      dip * 0.35 + this.strafe * 0.09 + this.yawLag * 0.02,
+    );
     this.viewRig.visible = p.alive;
   }
 
@@ -819,54 +862,175 @@ export class GameRenderer {
       this.enemySeen.add(e.id);
       let view = this.enemyViews.get(e.id);
       if (!view) {
-        view = { rig: this.acquireEnemyRig(e.kind), kind: e.kind };
+        view = {
+          rig: this.acquireEnemyRig(e.kind),
+          kind: e.kind,
+          gait: 0,
+          kick: 0,
+          slam: 0,
+          cast: 0,
+          swipe: 0,
+          lastFire: e.fireTimer,
+          lastPattern: e.patternIndex,
+          teleWas: false,
+        };
         this.enemyViews.set(e.id, view);
       }
       const rig = view.rig;
       const g = rig.group;
 
+      // Timed accents run on their own clocks, triggered from world state.
+      view.kick *= Math.exp(-9 * dt);
+      if (view.slam > 0) view.slam = Math.max(0, view.slam - dt);
+      if (view.cast > 0) view.cast = Math.max(0, view.cast - dt);
+      if (e.kind === "gunner" && e.spawnTimer <= 0 && e.fireTimer > view.lastFire + 0.35) view.kick = 1;
+      view.lastFire = e.fireTimer;
+      if (e.kind === "foreman" && e.patternIndex !== view.lastPattern && !e.telegraph) view.cast = CAST_TIME;
+      view.lastPattern = e.patternIndex;
+      const tele = e.telegraph;
+      if (view.teleWas && !tele && (e.kind === "brute" || e.kind === "foreman")) view.slam = SLAM_TIME;
+      view.teleWas = !!tele;
+
+      const teleProg = tele ? clamp(1 - tele.timer / Math.max(0.01, tele.duration), 0, 1) : 0;
+      const wind = tele ? teleProg * teleProg * (3 - 2 * teleProg) : 0;
+      const slamP = view.slam > 0 ? 1 - view.slam / SLAM_TIME : 1;
+      const strike =
+        view.slam > 0
+          ? slamP < 0.25
+            ? Math.sin((slamP / 0.25) * Math.PI * 0.5)
+            : 1 - Math.pow((slamP - 0.25) / 0.75, 2)
+          : 0;
+      const castAmt = view.cast > 0 ? Math.sin((1 - view.cast / CAST_TIME) * Math.PI) : 0;
+      const flinch = e.hitFlash > 0 ? clamp(e.hitFlash / 0.16, 0, 1) : 0;
+      const flinchSide = e.id % 2 === 0 ? 1 : -1;
+
       let scale = rig.baseScale;
       if (e.spawnTimer > 0) {
         const prog = clamp(1 - e.spawnTimer / Math.max(0.01, e.spawnMax), 0, 1);
-        scale *= 0.15 + 0.85 * prog;
-        g.position.set(e.x, -0.55 * (1 - prog), e.z);
-        this.claimDecal(e.x, e.z, e.radius + 0.5, "#f5a524", (e.radius + 0.3) * prog, 0.18 + 0.1 * prog, 0.7);
+        const ease = prog * prog * (3 - 2 * prog);
+        scale *= 0.15 + 0.85 * ease;
+        g.position.set(e.x, -0.55 * (1 - ease), e.z);
+        g.rotation.y = e.angle + (1 - ease) * Math.PI * 0.9;
+        this.claimDecal(e.x, e.z, e.radius + 0.5, "#f5a524", (e.radius + 0.3) * ease, 0.18 + 0.1 * ease, 0.7);
       } else {
         g.position.set(e.x, 0, e.z);
+        g.rotation.y = e.angle;
       }
-      g.rotation.y = e.angle;
 
+      // Locomotion: blend the walk cycle in and out so starts and stops settle smoothly.
       const speed = Math.hypot(e.vx, e.vz);
-      const moving = speed > 0.4 && e.spawnTimer <= 0;
-      const stride = e.kind === "scrapper" ? 9 : e.kind === "gunner" ? 7 : e.kind === "brute" ? 4.6 : 3.6;
-      const amp = e.kind === "foreman" ? 0.3 : e.kind === "brute" ? 0.4 : 0.62;
+      const moving = e.spawnTimer <= 0 && speed > 0.4;
+      view.gait += ((moving ? 1 : 0) - view.gait) * (1 - Math.exp(-9 * dt));
+      if (e.kind === "scrapper") {
+        view.swipe += ((e.lunge > 0 ? 1 : 0) - view.swipe) * (1 - Math.exp(-(e.lunge > 0 ? 34 : 13) * dt));
+      }
+      const gait = view.gait;
+      const stride = e.kind === "scrapper" ? 10 : e.kind === "gunner" ? 7.5 : e.kind === "brute" ? 4.8 : 3.6;
+      const amp = e.kind === "foreman" ? 0.32 : e.kind === "brute" ? 0.42 : 0.6;
+      const lift = e.kind === "scrapper" ? 0.05 : e.kind === "gunner" ? 0.07 : 0.09;
       const ph = time * stride + e.id * 1.7;
-      const swing = moving ? Math.sin(ph) * amp : 0;
-      if (rig.legL) rig.legL.rotation.x = swing;
-      if (rig.legR) rig.legR.rotation.x = -swing;
+      const s = Math.sin(ph);
+      const c = Math.cos(ph);
+      const swing = s * amp * gait;
+
+      // Legs: opposite swing, splayed stance while winding up, foot lift on the forward pass.
+      const splay =
+        e.kind === "foreman" ? wind * 0.14 : e.kind === "brute" ? wind * 0.12 : e.kind === "gunner" ? wind * 0.06 : 0;
+      if (rig.legL && rig.legR) {
+        const hipL = typeof rig.legL.userData.hipY === "number" ? rig.legL.userData.hipY : rig.legL.position.y;
+        const hipR = typeof rig.legR.userData.hipY === "number" ? rig.legR.userData.hipY : rig.legR.position.y;
+        rig.legL.rotation.x = swing;
+        rig.legR.rotation.x = -swing;
+        rig.legL.rotation.z = -splay;
+        rig.legR.rotation.z = splay;
+        rig.legL.position.y = hipL + Math.max(0, -c) * lift * gait;
+        rig.legR.position.y = hipR + Math.max(0, c) * lift * gait;
+      }
+
+      const bob = Math.abs(s) * 0.07 * gait * (e.kind === "foreman" ? 1.2 : e.kind === "scrapper" ? 1.15 : 1);
+      const idle = Math.sin(time * 2 + e.id) * 0.022;
+      let bodyY = 0;
+      let lean = 0;
+      let roll = s * 0.05 * gait + flinch * 0.09 * flinchSide;
+      let twist = s * 0.07 * gait;
+      let bodyZ = 0;
+      let headYaw = Math.sin(time * 0.9 + e.id * 1.7) * 0.26 * (1 - gait * 0.8);
+      let headPitch = 0;
 
       if (e.kind === "scrapper") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.09 : Math.sin(time * 2 + e.id) * 0.03;
-        rig.body.position.z += ((e.lunge > 0 ? 0.32 : 0) - rig.body.position.z) * Math.min(1, dt * 18);
+        bodyY = bob + idle * 1.4;
+        lean = gait * 0.1 + view.swipe * 0.16;
+        bodyZ = view.swipe * 0.3;
+        twist += view.swipe * 0.06 * flinchSide;
+        const clawIdle = Math.sin(time * 3.1 + e.id) * 0.08;
+        if (rig.armL) rig.armL.rotation.x = -s * 0.55 * gait + clawIdle - view.swipe * 1.35 - flinch * 0.12;
+        if (rig.armR) rig.armR.rotation.x = s * 0.55 * gait - clawIdle - view.swipe * 1.55 - flinch * 0.12;
+        if (rig.jaw) {
+          const chatter = Math.max(0, Math.sin(time * 2.4 + e.id * 2)) * 0.07 * (1 - gait * 0.6);
+          rig.jaw.rotation.x = -view.swipe * 0.55 - chatter;
+        }
       } else if (e.kind === "gunner") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.045 : 0;
-        if (rig.armL) rig.armL.rotation.x = -0.9 + swing * 0.2;
+        bodyY = bob * 0.65 + idle;
+        lean = gait * 0.06 - view.kick * 0.14;
+        roll = s * 0.035 * gait + flinch * 0.08 * flinchSide;
+        twist = s * 0.05 * gait;
+        bodyZ = -view.kick * 0.09;
+        if (rig.armL) rig.armL.rotation.x = -0.9 - s * 0.32 * gait + Math.sin(time * 1.7 + e.id) * 0.04 - flinch * 0.15;
+        if (rig.armR) {
+          rig.armR.rotation.x = Math.sin(time * 0.8 + e.id) * 0.05 - view.kick * 0.26 - flinch * 0.12;
+          rig.armR.rotation.y = Math.sin(time * 0.55 + e.id) * 0.08;
+        }
+        headPitch = view.kick * 0.1;
       } else if (e.kind === "brute") {
-        rig.body.position.y = moving ? Math.abs(Math.sin(ph)) * 0.07 : Math.sin(time * 1.8 + e.id) * 0.03;
-        const windup = e.telegraph ? -1.7 : 0;
-        if (rig.armL) rig.armL.rotation.x = e.telegraph ? windup : swing * 0.55;
-        if (rig.armR) rig.armR.rotation.x = e.telegraph ? windup : -swing * 0.55;
+        bodyY = bob + idle * 1.3 - wind * 0.12 - strike * 0.14;
+        lean = gait * 0.07 - wind * 0.15 + strike * 0.22;
+        twist = s * 0.1 * gait + flinch * 0.08 * flinchSide;
+        bodyZ = strike * 0.16;
+        const armSwing = s * 0.5 * gait;
+        const blend = (1 - wind) * (1 - strike);
+        const common = -1.78 * wind + 0.38 * strike - flinch * 0.15;
+        if (rig.armL) {
+          rig.armL.rotation.x = -armSwing * blend + common;
+          rig.armL.rotation.z = -wind * 0.14 - flinch * 0.06;
+        }
+        if (rig.armR) {
+          rig.armR.rotation.x = armSwing * blend + common;
+          rig.armR.rotation.z = wind * 0.14 + flinch * 0.06;
+        }
+        headPitch = wind * 0.22 - strike * 0.12;
       } else {
         const enraged = e.enraged;
-        rig.body.position.y = moving
-          ? Math.abs(Math.sin(ph)) * 0.1
-          : Math.sin(time * 1.6) * 0.05 + (enraged ? Math.abs(Math.sin(time * 7)) * 0.14 : 0);
-        if (rig.armL) rig.armL.rotation.x = e.telegraph ? -0.55 : swing * 0.45;
-        if (rig.armR) rig.armR.rotation.x = e.telegraph ? -0.6 : -0.3 + swing * 0.35;
+        const rage = enraged ? Math.abs(Math.sin(time * 7 + e.id)) : 0;
+        bodyY = bob + Math.abs(idle) * 2.2 + rage * 0.12 - wind * 0.15 - strike * 0.13;
+        lean = gait * 0.06 - wind * 0.13 + strike * 0.2 - rage * 0.03;
+        roll = s * 0.05 * gait + Math.sin(time * 3.5) * rage * 0.02 + flinch * 0.07 * flinchSide;
+        twist = s * 0.08 * gait + flinch * 0.06 * flinchSide;
+        bodyZ = strike * 0.16;
+        const armSwing = s * 0.4 * gait;
+        const blend = (1 - wind) * (1 - strike);
+        const pump = Math.abs(Math.sin(time * 3.5)) * rage * 0.08;
+        if (rig.armL) {
+          rig.armL.rotation.x = -armSwing * blend - 1.7 * wind + 0.35 * strike - flinch * 0.12 - pump;
+          rig.armL.rotation.z = -(0.3 * wind + castAmt * 0.6 + (enraged ? 0.14 : 0) + flinch * 0.05);
+        }
+        if (rig.armR) {
+          rig.armR.rotation.x = -0.3 + armSwing * blend - 1.55 * wind + 0.35 * strike - flinch * 0.12 - pump * 1.2;
+          rig.armR.rotation.z = 0.3 * wind + castAmt * 0.6 + (enraged ? 0.14 : 0) + flinch * 0.05;
+        }
+        headPitch = wind * 0.16 - strike * 0.08;
+        headYaw *= 1 - castAmt;
         if (enraged) scale *= 1.05;
       }
 
-      if (e.hitFlash > 0) scale *= 1 + (e.hitFlash / 0.16) * 0.07;
+      // Shared body/head motion: stride bob, lean, sway, hit flinch, idle head scan.
+      rig.body.position.set(0, bodyY, bodyZ);
+      rig.body.rotation.set(lean - flinch * 0.2, twist, roll);
+      if (rig.head) {
+        rig.head.rotation.x = headPitch + flinch * 0.12;
+        rig.head.rotation.y = headYaw;
+      }
+
+      if (flinch > 0) scale *= 1 + flinch * 0.07;
       g.scale.setScalar(scale);
 
       // Overhead health bar (billboarded separately from the body rotation)
@@ -922,8 +1086,19 @@ export class GameRenderer {
       rig.hpGroup.visible = false;
       rig.hpGroup.removeFromParent();
       rig.group.scale.setScalar(rig.baseScale);
+      rig.group.rotation.set(0, 0, 0);
       rig.body.position.set(0, 0, 0);
       rig.body.rotation.set(0, 0, 0);
+      for (const leg of [rig.legL, rig.legR]) {
+        if (!leg) continue;
+        leg.rotation.set(0, 0, 0);
+        if (typeof leg.userData.hipY === "number") leg.position.y = leg.userData.hipY;
+      }
+      for (const arm of [rig.armL, rig.armR]) {
+        if (arm) arm.rotation.set(0, 0, 0);
+      }
+      if (rig.head) rig.head.rotation.set(0, 0, 0);
+      if (rig.jaw) rig.jaw.rotation.set(0, 0, 0);
       this.enemyPools[view.kind].push(rig);
       this.enemyViews.delete(id);
     }
