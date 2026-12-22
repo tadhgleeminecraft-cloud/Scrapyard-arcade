@@ -10,7 +10,7 @@ const Play = () => {
     if (!isClassId(classId)) return;
     document.title = `${getClass(classId).name} — RUSTLINE`;
     return () => {
-      document.title = "RUSTLINE — Cel-Shaded Arena Looter-Shooter";
+      document.title = "RUSTLINE — Arena Looter-Shooter";
     };
   }, [classId]);
 

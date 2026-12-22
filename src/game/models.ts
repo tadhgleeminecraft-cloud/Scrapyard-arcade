@@ -1,6 +1,7 @@
 /**
- * Procedural cel-shaded model kit. Every character, weapon and prop is assembled from
- * primitives with toon materials and inverted-hull ink outlines — no external assets.
+ * Procedural model kit. Every character, weapon and prop is assembled from primitives
+ * with physically shaded materials (lit by the sun and the desert sky environment) and
+ * unlit glow materials for lamps, eyes and energy effects — no external assets.
  */
 import * as THREE from "three";
 import { getClass, type ClassId } from "@/lib/classes";
@@ -10,19 +11,12 @@ import type { DropKind, EnemyKind } from "@/game/world";
 
 // ---------------------------------------------------------------- materials
 
-const gradientData = new Uint8Array([85, 150, 215, 255]);
-const gradientMap = new THREE.DataTexture(gradientData, 4, 1, THREE.RedFormat);
-gradientMap.minFilter = THREE.NearestFilter;
-gradientMap.magFilter = THREE.NearestFilter;
-gradientMap.generateMipmaps = false;
-gradientMap.needsUpdate = true;
-
-const toonCache = new Map<string, THREE.MeshToonMaterial>();
-export function toon(color: string): THREE.MeshToonMaterial {
-  let mat = toonCache.get(color);
+const pbrCache = new Map<string, THREE.MeshStandardMaterial>();
+export function pbr(color: string): THREE.MeshStandardMaterial {
+  let mat = pbrCache.get(color);
   if (!mat) {
-    mat = new THREE.MeshToonMaterial({ color, gradientMap });
-    toonCache.set(color, mat);
+    mat = new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.06 });
+    pbrCache.set(color, mat);
   }
   return mat;
 }
@@ -32,37 +26,27 @@ export function flat(color: string, opts?: { transparent?: boolean; opacity?: nu
   const key = opts ? `${color}|${opts.transparent ? 1 : 0}|${opts.opacity ?? 1}|${opts.side ?? 0}|${opts.depthWrite === false ? 0 : 1}` : color;
   let mat = flatCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshBasicMaterial({ color, ...opts });
+    mat = new THREE.MeshBasicMaterial({ color, ...opts, toneMapped: false });
     flatCache.set(key, mat);
   }
   return mat;
 }
 
+/** Dark ink-colored back-face shell used for the hostile orb rim. */
 export const INK_MAT = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
-const outlineCache = new Map<string, THREE.MeshBasicMaterial>();
-export function inkMaterialFor(thickness: number): THREE.MeshBasicMaterial {
-  const key = thickness.toFixed(2);
-  let m = outlineCache.get(key);
-  if (!m) {
-    m = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
-    outlineCache.set(key, m);
-  }
-  return m;
-}
 
 type InkOpt = number | false;
 
-export function addOutline(mesh: THREE.Mesh, thickness = 1.08): THREE.Mesh {
-  const o = new THREE.Mesh(mesh.geometry, INK_MAT);
-  o.scale.setScalar(thickness);
-  o.castShadow = false;
-  o.receiveShadow = false;
-  mesh.add(o);
+/**
+ * Ink hull outlines belonged to the cel-shaded look. Model builders still pass outline
+ * weights, so this stays as a no-op and returns the mesh untouched.
+ */
+export function addOutline(mesh: THREE.Mesh, _thickness = 1.08): THREE.Mesh {
   return mesh;
 }
 
 export function boxMesh(w: number, h: number, d: number, color: string, ink: InkOpt = 1.07): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(color));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), pbr(color));
   m.castShadow = true;
   m.receiveShadow = true;
   if (ink !== false) addOutline(m, ink);
@@ -70,7 +54,7 @@ export function boxMesh(w: number, h: number, d: number, color: string, ink: Ink
 }
 
 export function cylMesh(rt: number, rb: number, h: number, color: string, ink: InkOpt = 1.07, seg = 24): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), toon(color));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), pbr(color));
   m.castShadow = true;
   m.receiveShadow = true;
   if (ink !== false) addOutline(m, ink);
@@ -78,7 +62,7 @@ export function cylMesh(rt: number, rb: number, h: number, color: string, ink: I
 }
 
 export function sphereMesh(r: number, color: string, ink: InkOpt = 1.08, ws = 24, hs = 16): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), toon(color));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), pbr(color));
   m.castShadow = true;
   m.receiveShadow = true;
   if (ink !== false) addOutline(m, ink);
@@ -86,7 +70,7 @@ export function sphereMesh(r: number, color: string, ink: InkOpt = 1.08, ws = 24
 }
 
 export function coneMesh(r: number, h: number, color: string, ink: InkOpt = 1.08, seg = 20): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg), toon(color));
+  const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg), pbr(color));
   m.castShadow = true;
   m.receiveShadow = true;
   if (ink !== false) addOutline(m, ink);
@@ -304,7 +288,7 @@ export function buildHero(classId: ClassId): HeroRig {
   body.add(head);
 
   // Ground ring in the hero color
-  const ringMat = new THREE.MeshBasicMaterial({ color: cls.color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
+  const ringMat = new THREE.MeshBasicMaterial({ color: cls.color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.64, 0.8, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
@@ -400,12 +384,17 @@ export interface EnemyRig {
 function buildHpBar(y: number, width: number): { hpGroup: THREE.Group; hpFill: THREE.Mesh } {
   const hpGroup = new THREE.Group();
   hpGroup.position.y = y;
-  const bgMat = new THREE.MeshBasicMaterial({ color: INK, depthTest: false, transparent: true });
+  const bgMat = new THREE.MeshBasicMaterial({ color: INK, depthTest: false, transparent: true, toneMapped: false });
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.14, 0.22), bgMat);
   bg.renderOrder = 30;
   hpGroup.add(bg);
 
-  const fillMat = new THREE.MeshBasicMaterial({ color: "#f2543d", depthTest: false, transparent: true });
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: "#f2543d",
+    depthTest: false,
+    transparent: true,
+    toneMapped: false,
+  });
   const fillGeo = new THREE.PlaneGeometry(width, 0.12);
   fillGeo.translate(width / 2, 0, 0);
   const hpFill = new THREE.Mesh(fillGeo, fillMat);
@@ -747,7 +736,7 @@ export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon):
   ring.position.y = 0.15;
   group.add(pedestal, ring);
 
-  const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
+  const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.5, 3.6, 40, 4, true), beamMat);
   beam.position.y = 1.9;
   group.add(beam);
@@ -805,6 +794,7 @@ export function buildCacheRig(): CacheRig {
     opacity: 0.15,
     depthWrite: false,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.4, 16, 48, 8, true), beamMat);
   beam.position.y = 8.6;
@@ -816,6 +806,7 @@ export function buildCacheRig(): CacheRig {
     opacity: 0.2,
     depthWrite: false,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
   const glow = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.7, 72), glowMat);
   glow.rotation.x = -Math.PI / 2;
@@ -830,6 +821,7 @@ export function buildCacheRig(): CacheRig {
     opacity: 0.95,
     depthWrite: false,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.32, 1.52, 72), ringMat);
   ring.rotation.x = -Math.PI / 2;
@@ -871,7 +863,7 @@ export function disposeObject(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry && !Object.values(FX_GEO).includes(mesh.geometry as never)) {
-      // Geometries owned by model builders are unique; shared toon/inline materials are cached.
+      // Geometries owned by model builders are unique; shared PBR/glow materials are cached.
       const geo = mesh.geometry;
       if (!geo.userData?.shared) geo.dispose();
     }

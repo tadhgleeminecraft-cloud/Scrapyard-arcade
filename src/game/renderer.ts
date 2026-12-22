@@ -1,6 +1,7 @@
 /**
  * Three.js presentation layer for RUSTLINE. Reads the Game simulation, renders the
- * cel-shaded scene, and turns GameEvents into pooled visual effects.
+ * lit PBR scene (ACES tone mapping + sky environment light), and turns GameEvents
+ * into pooled visual effects.
  */
 import * as THREE from "three";
 import { buildArena, type Arena } from "@/game/arena";
@@ -163,6 +164,7 @@ export class GameRenderer {
   private readonly cacheRig: CacheRig;
   private readonly turretRig: TurretRig;
   private emberTimer = 0;
+  private envTarget: THREE.WebGLRenderTarget | null = null;
 
   constructor(canvas: HTMLCanvasElement, classId: ClassId) {
     this.canvas = canvas;
@@ -176,12 +178,24 @@ export class GameRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(44, 1, 0.1, 620);
 
     this.arena = buildArena(this.scene);
+
+    // Image-based lighting: prefilter the equirect desert sky into an environment map so
+    // every PBR surface picks up sky/ground bounce and soft specular highlights.
+    const sky = this.scene.background;
+    if (sky instanceof THREE.Texture) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envTarget = pmrem.fromEquirectangular(sky);
+      pmrem.dispose();
+      this.scene.environment = this.envTarget.texture;
+      this.scene.environmentIntensity = 0.6;
+    }
 
     // Player: the camera is the hero's visor, with the weapon parented to it
     this.scene.add(this.camera);
@@ -190,7 +204,7 @@ export class GameRenderer {
     this.viewRig.rotation.y = Math.PI;
     this.camera.add(this.viewRig);
 
-    // Aim reticle: white ring with an ink outline so it reads on the sand
+    // Aim reticle: white ring with a dark outline so it reads on the sand
     this.reticle = new THREE.Group();
     const retMat = new THREE.MeshBasicMaterial({
       color: "#fffdf5",
@@ -198,6 +212,7 @@ export class GameRenderer {
       opacity: 0.95,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     const retInkMat = new THREE.MeshBasicMaterial({
       color: "#1b1a2e",
@@ -205,6 +220,7 @@ export class GameRenderer {
       opacity: 0.9,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     const retInk = new THREE.Mesh(FX_GEO.ring, retInkMat);
     retInk.rotation.x = -Math.PI / 2;
@@ -223,7 +239,7 @@ export class GameRenderer {
 
     // Tracer pool
     for (let i = 0; i < 36; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, depthWrite: false, toneMapped: false });
       const mesh = new THREE.Mesh(FX_GEO.tracers, mat);
       mesh.visible = false;
       this.scene.add(mesh);
@@ -232,7 +248,7 @@ export class GameRenderer {
 
     // Particle pool
     for (let i = 0; i < 170; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true });
+      const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, toneMapped: false });
       const mesh = new THREE.Mesh(FX_GEO.particle, mat);
       mesh.visible = false;
       this.scene.add(mesh);
@@ -258,6 +274,7 @@ export class GameRenderer {
         opacity: 0.9,
         depthWrite: false,
         side: THREE.DoubleSide,
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(FX_GEO.ring, mat);
       mesh.rotation.x = -Math.PI / 2;
@@ -274,6 +291,7 @@ export class GameRenderer {
         opacity: 0.25,
         depthWrite: false,
         side: THREE.DoubleSide,
+        toneMapped: false,
       });
       const ringMat = new THREE.MeshBasicMaterial({
         color: "#ff5a4d",
@@ -281,6 +299,7 @@ export class GameRenderer {
         opacity: 0.85,
         depthWrite: false,
         side: THREE.DoubleSide,
+        toneMapped: false,
       });
       const group = new THREE.Group();
       const fill = new THREE.Mesh(FX_GEO.disc, fillMat);
@@ -296,7 +315,7 @@ export class GameRenderer {
 
     // Hostile orb pool
     for (let i = 0; i < 110; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: "#ffb347" });
+      const mat = new THREE.MeshBasicMaterial({ color: "#ffb347", toneMapped: false });
       const mesh = new THREE.Mesh(FX_GEO.orb, mat);
       const ink = new THREE.Mesh(FX_GEO.orb, INK_MAT);
       ink.scale.setScalar(1.32);
@@ -1079,6 +1098,7 @@ export class GameRenderer {
     this.cacheRig.ringMat.dispose();
     this.cacheRig.glowMat.dispose();
     this.arena.dispose();
+    this.envTarget?.dispose();
     this.renderer.dispose();
   }
 }

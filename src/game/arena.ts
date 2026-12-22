@@ -1,15 +1,16 @@
 /**
  * The scrapyard: a wide concrete plate inside a hazard rim, scattered cover,
- * outside scrap props, desert mesas and the cel-shaded light rig.
+ * outside scrap props, desert mesas and the sun + sky light rig.
  */
 import * as THREE from "three";
 import { ARENA_OBSTACLES, ARENA_RADIUS, ARENA_ZONES, type Obstacle } from "@/game/world";
-import { INK_MAT, addOutline, boxMesh, coneMesh, cylMesh, sphereMesh, toon } from "@/game/models";
-import { INK, PAPER, SKY, TEAL } from "@/lib/palette";
+import { boxMesh, coneMesh, cylMesh, pbr, sphereMesh } from "@/game/models";
+import { INK, PAPER, TEAL } from "@/lib/palette";
 
 export const FLOOR_RADIUS = ARENA_RADIUS + 1.3;
 const RIM_RADIUS = ARENA_RADIUS + 1.25;
 const RIM_SEGMENTS = 64;
+const HAZE = "#e7dbc2";
 
 export interface Arena {
   group: THREE.Group;
@@ -54,6 +55,87 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.lineTo(x, y + rr);
   ctx.quadraticCurveTo(x, y, x + rr, y);
   ctx.closePath();
+}
+
+/**
+ * Equirectangular desert sky: cool zenith, pale horizon haze, warm sand bounce below.
+ * Used as the backdrop and, through a PMREM pass, as the scene's reflection lighting.
+ */
+function makeSkyTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, "#4d95bd");
+  sky.addColorStop(0.3, "#7fbcd4");
+  sky.addColorStop(0.44, "#b9d8dc");
+  sky.addColorStop(0.5, HAZE);
+  sky.addColorStop(0.56, "#dcc59b");
+  sky.addColorStop(1, "#a97c50");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft high cloud bands so reflections have some break-up instead of a clean gradient.
+  const rnd = mulberry32(77);
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * w;
+    const y = h * (0.16 + rnd() * 0.24);
+    const rx = 50 + rnd() * 140;
+    const ry = 5 + rnd() * 12;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+    g.addColorStop(0, "rgba(250,246,236,0.5)");
+    g.addColorStop(1, "rgba(250,246,236,0)");
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    ctx.translate(-x, -y);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Tileable grayscale noise used as a roughness map to break up flat surface sheen. */
+function makeGritTexture(seed: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const rnd = mulberry32(seed);
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 148 + Math.floor(rnd() * 107);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const r = 8 + rnd() * 34;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rnd() < 0.5 ? "rgba(104,104,104,0.32)" : "rgba(236,236,236,0.26)");
+    g.addColorStop(1, "rgba(150,150,150,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
 }
 
 function makeFloorTexture(): THREE.CanvasTexture {
@@ -477,15 +559,12 @@ function buildTireStack(seed: number): THREE.Group {
   const g = new THREE.Group();
   const rnd = mulberry32(seed);
   for (let i = 0; i < 3; i++) {
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.22, 16, 40), toon("#2f3446"));
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.22, 16, 40), pbr("#2f3446"));
     tire.castShadow = true;
     tire.receiveShadow = true;
     tire.rotation.x = Math.PI / 2;
     tire.rotation.z = i * 0.6 + rnd();
     tire.position.set(i === 2 ? 0.25 : 0, 0.23 + i * 0.4, i === 1 ? 0.12 : 0);
-    const ink = new THREE.Mesh(tire.geometry, INK_MAT);
-    ink.scale.setScalar(1.1);
-    tire.add(ink);
     g.add(tire);
   }
   return g;
@@ -593,11 +672,10 @@ function buildRockPile(radius: number, seed: number): THREE.Group {
   const makeRock = (r: number, squash: number): THREE.Mesh => {
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(r, 1),
-      toon(tones[Math.floor(rnd() * tones.length)]),
+      pbr(tones[Math.floor(rnd() * tones.length)]),
     );
     rock.castShadow = true;
     rock.receiveShadow = true;
-    addOutline(rock, 1.06);
     rock.scale.set(1, squash, 1);
     return rock;
   };
@@ -624,18 +702,19 @@ function buildRockPile(radius: number, seed: number): THREE.Group {
 // ------------------------------------------------------------------- arena
 
 export function buildArena(scene: THREE.Scene): Arena {
-  scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, ARENA_RADIUS + 55, ARENA_RADIUS + 290);
+  const skyTex = makeSkyTexture();
+  scene.background = skyTex;
+  scene.fog = new THREE.Fog(HAZE, ARENA_RADIUS + 55, ARENA_RADIUS + 290);
 
   const group = new THREE.Group();
-  const ownedTextures: THREE.Texture[] = [];
+  const ownedTextures: THREE.Texture[] = [skyTex];
   const ownedMaterials: THREE.Material[] = [];
   const clouds: { obj: THREE.Group; speed: number }[] = [];
 
   // ---- lights
-  const hemi = new THREE.HemisphereLight("#eafaf6", "#c98d55", 0.95);
+  const hemi = new THREE.HemisphereLight("#dbe9ef", "#b07a4a", 0.55);
   scene.add(hemi);
-  const sunLight = new THREE.DirectionalLight("#fff4dc", 2.2);
+  const sunLight = new THREE.DirectionalLight("#fff0d2", 2.6);
   const sunOffset = new THREE.Vector3(-52, 50, -85);
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
@@ -655,7 +734,16 @@ export function buildArena(scene: THREE.Scene): Arena {
   // ---- ground
   const floorTex = makeFloorTexture();
   ownedTextures.push(floorTex);
-  const floorMat = new THREE.MeshToonMaterial({ map: floorTex });
+  const floorGrit = makeGritTexture(19);
+  floorGrit.repeat.set(6, 6);
+  floorGrit.anisotropy = 8;
+  ownedTextures.push(floorGrit);
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: floorTex,
+    roughness: 0.94,
+    roughnessMap: floorGrit,
+    metalness: 0.02,
+  });
   ownedMaterials.push(floorMat);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_RADIUS, 128), floorMat);
   floor.rotation.x = -Math.PI / 2;
@@ -664,7 +752,15 @@ export function buildArena(scene: THREE.Scene): Arena {
 
   const sandTex = makeSandTexture();
   ownedTextures.push(sandTex);
-  const sandMat = new THREE.MeshBasicMaterial({ map: sandTex, color: "#e8bd83" });
+  const sandGrit = makeGritTexture(53);
+  sandGrit.repeat.set(22, 22);
+  ownedTextures.push(sandGrit);
+  const sandMat = new THREE.MeshStandardMaterial({
+    map: sandTex,
+    roughness: 1,
+    roughnessMap: sandGrit,
+    metalness: 0,
+  });
   ownedMaterials.push(sandMat);
   const sand = new THREE.Mesh(new THREE.CircleGeometry(440, 96), sandMat);
   sand.rotation.x = -Math.PI / 2;
@@ -845,12 +941,12 @@ export function buildArena(scene: THREE.Scene): Arena {
   }
 
   // ---- sky dressing: sun + clouds
-  const sunMat = new THREE.MeshBasicMaterial({ color: "#ffe27a", fog: false });
+  const sunMat = new THREE.MeshBasicMaterial({ color: "#ffe27a", fog: false, toneMapped: false });
   ownedMaterials.push(sunMat);
   const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 64), sunMat);
   sun.position.set(-168, 164, -276);
   sun.lookAt(0, 4, 0);
-  const haloMat = new THREE.MeshBasicMaterial({ color: "#fbe9a6", fog: false });
+  const haloMat = new THREE.MeshBasicMaterial({ color: "#fbe9a6", fog: false, toneMapped: false });
   ownedMaterials.push(haloMat);
   const halo = new THREE.Mesh(new THREE.CircleGeometry(49, 64), haloMat);
   halo.position.set(-186, 177, -299);

@@ -96,7 +96,7 @@ const Index = () => {
             <div className="inline-flex items-center gap-2 rounded-full ink-border bg-paper px-3 py-1.5 ink-shadow-sm">
               <Sparkles className="h-3.5 w-3.5 text-coral" strokeWidth={2.8} />
               <span className="font-display text-[9px] font-bold uppercase tracking-[0.2em] sm:text-[10px]">
-                Cel-shaded 3D arena looter-shooter
+                3D arena looter-shooter
               </span>
             </div>
 
@@ -422,7 +422,7 @@ const Index = () => {
         </section>
 
         <footer className="mt-10 flex flex-col gap-2 border-t-[3px] border-ink/15 pt-5 font-display text-[10px] font-bold uppercase tracking-[0.18em] text-ink/50 sm:flex-row sm:items-center sm:justify-between">
-          <span>RUSTLINE · an original cel-shaded arena shooter</span>
+          <span>RUSTLINE · an original 3D arena shooter</span>
           <span>Runs in your browser · records stay on this device</span>
         </footer>
         <MadeWithDyad />
