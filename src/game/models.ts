@@ -166,69 +166,113 @@ export function buildHero(classId: ClassId): HeroRig {
   const body = new THREE.Group();
   group.add(body);
 
-  const primary = cls.color;
-  const trim = cls.trim;
-  const accent = cls.accent;
-  const dark = "#2b2d42";
-  const paper = "#fbf3e2";
+  const armor = surface(cls.color, 0.46, 0.45);
+  const armorTrim = surface(cls.trim, 0.56, 0.38);
+  const accentPaint = surface(cls.accent, 0.44, 0.4);
+  const cloth = surface("#2b2d42", 0.94, 0.02);
+  const leather = surface("#4a3524", 0.8, 0.05);
+  const paper = surface("#fbf3e2", 0.7, 0.08);
+  const rubber = surface("#1b1d26", 0.95, 0);
+  const accentGlow = flat(cls.accent);
   const bulk = classId === "bram" ? 1.2 : classId === "sable" ? 1.04 : 1;
   const torsoW = 0.82 * bulk;
 
-  // Legs
+  // Legs: canvas thigh under a bevelled armour plate, knee joint, shin guard and a rubber-soled boot
   const makeLeg = (side: number): THREE.Group => {
     const pivot = new THREE.Group();
     pivot.position.set(0.2 * bulk * side, 0.8, 0);
-    const thigh = boxMesh(0.24 * (classId === "bram" ? 1.15 : 1), 0.62, 0.28, trim, 1.09);
-    thigh.position.y = -0.32;
-    const boot = boxMesh(0.3 * (classId === "bram" ? 1.15 : 1), 0.18, 0.44, dark, 1.08);
-    boot.position.set(0, -0.71, 0.07);
-    pivot.add(thigh, boot);
+    const legW = 0.25 * (classId === "bram" ? 1.15 : 1);
+    const thigh = limbMesh(legW * 0.46, legW * 0.4, 0.5, cloth);
+    thigh.position.y = -0.29;
+    const thighPlate = plateMesh(legW, 0.36, 0.3, armor);
+    thighPlate.position.set(0, -0.3, 0.02);
+    const knee = studMesh(legW * 0.3, STEEL_DARK);
+    knee.position.set(0, -0.535, 0.13);
+    const shin = plateMesh(legW * 0.82, 0.26, 0.26, armorTrim);
+    shin.position.set(0, -0.63, 0.01);
+    const boot = plateMesh(legW * 1.12, 0.15, 0.46, leather);
+    boot.position.set(0, -0.705, 0.07);
+    const sole = plateMesh(legW * 1.16, 0.05, 0.48, rubber);
+    sole.position.set(0, -0.775, 0.07);
+    pivot.add(thigh, thighPlate, knee, shin, boot, sole);
     return pivot;
   };
   const legL = makeLeg(-1);
   const legR = makeLeg(1);
   body.add(legL, legR);
 
-  // Torso
-  const torso = boxMesh(torsoW, 0.66, 0.5, primary, 1.06);
+  // Torso: soft canvas core under armour plate, webbing belt with brass buckle and a riveted chest plate
+  const torso = plateMesh(torsoW, 0.62, 0.48, armor);
   torso.position.y = 1.15;
-  const belt = boxMesh(torsoW + 0.08, 0.14, 0.56, dark, 1.06);
+  const under = limbMesh(torsoW * 0.42, torsoW * 0.38, 0.18, cloth);
+  under.position.y = 0.83;
+  const belt = plateMesh(torsoW + 0.07, 0.15, 0.54, leather);
   belt.position.y = 0.86;
-  const chest = boxMesh(torsoW * 0.62, 0.34, 0.1, classId === "bram" ? accent : paper, 1.08);
-  chest.position.set(0, 1.23, 0.25);
-  const emblem = boxMesh(0.18, 0.18, 0.06, classId === "bram" ? trim : accent, 1.1);
-  emblem.position.set(0, 1.23, 0.31);
-  body.add(torso, belt, chest, emblem);
+  const buckle = plateMesh(0.17, 0.17, 0.06, BRASS);
+  buckle.position.set(0, 0.86, 0.28);
+  const chest = plateMesh(torsoW * 0.64, 0.36, 0.1, classId === "bram" ? accentPaint : paper);
+  chest.position.set(0, 1.25, 0.23);
+  const emblem = plateMesh(0.2, 0.2, 0.07, classId === "bram" ? armorTrim : accentPaint);
+  emblem.position.set(0, 1.25, 0.29);
+  const collar = limbMesh(0.2, 0.23, 0.12, STEEL_DARK);
+  collar.position.y = 1.48;
+  body.add(torso, under, belt, buckle, chest, emblem, collar);
+  for (const sx of [-1, 1]) {
+    for (const sy of [1.14, 1.36]) {
+      const rivet = studMesh(0.028, STEEL);
+      rivet.position.set(sx * torsoW * 0.25, sy, 0.285);
+      body.add(rivet);
+    }
+  }
 
   // Back gear
   if (classId === "bolt") {
-    const pack = boxMesh(0.42, 0.44, 0.22, trim, 1.08);
+    const pack = plateMesh(0.42, 0.44, 0.22, armorTrim);
     pack.position.set(0, 1.22, -0.34);
-    const lamp = sphereMesh(0.07, accent, 1.12);
+    const strapA = plateMesh(0.44, 0.07, 0.24, leather);
+    strapA.position.set(0, 1.37, -0.34);
+    const strapB = plateMesh(0.44, 0.07, 0.24, leather);
+    strapB.position.set(0, 1.07, -0.34);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), accentGlow);
     lamp.position.set(0.14, 1.44, -0.36);
-    body.add(pack, lamp);
+    body.add(pack, strapA, strapB, lamp);
+    for (const sx of [-0.14, 0.14]) {
+      const bolt = studMesh(0.035, STEEL);
+      bolt.position.set(sx, 1.22, -0.455);
+      body.add(bolt);
+    }
   } else if (classId === "bram") {
+    const rig = plateMesh(0.62, 0.4, 0.18, STEEL_DARK);
+    rig.position.set(0, 1.52, -0.34);
+    body.add(rig);
     for (const sx of [-0.24, 0.24]) {
-      const pipe = cylMesh(0.1, 0.12, 0.56, "#55607a", 1.08, 24);
+      const pipe = limbMesh(0.1, 0.12, 0.56, STEEL, 20);
       pipe.position.set(sx, 1.56, -0.38);
       pipe.rotation.x = -0.28;
       body.add(pipe);
-      const cap = cylMesh(0.12, 0.12, 0.1, dark, 1.08, 24);
+      const cap = limbMesh(0.13, 0.13, 0.1, BRASS, 20);
       cap.position.set(sx, 1.83, -0.46);
       cap.rotation.x = -0.28;
       body.add(cap);
+      const collarRing = limbMesh(0.135, 0.135, 0.06, GUNMETAL, 20);
+      collarRing.position.set(sx, 1.68, -0.413);
+      collarRing.rotation.x = -0.28;
+      body.add(collarRing);
     }
   } else if (classId === "sable") {
-    const pack = cylMesh(0.2, 0.2, 0.2, trim, 1.08, 24);
+    const pack = limbMesh(0.2, 0.2, 0.2, armorTrim, 24);
     pack.rotation.x = Math.PI / 2;
     pack.position.set(0, 1.25, -0.34);
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 12, 32), flat(accent));
+    const packRing = limbMesh(0.23, 0.23, 0.05, BRASS, 24);
+    packRing.rotation.x = Math.PI / 2;
+    packRing.position.set(0, 1.25, -0.3);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 12, 32), accentGlow);
     halo.position.set(0, 1.25, -0.46);
-    body.add(pack, halo);
+    body.add(pack, packRing, halo);
   } else {
-    const pack = boxMesh(0.34, 0.36, 0.18, trim, 1.08);
+    const pack = plateMesh(0.34, 0.36, 0.18, armorTrim);
     pack.position.set(0, 1.2, -0.32);
-    const scarfTail = boxMesh(0.16, 0.5, 0.12, accent, 1.1);
+    const scarfTail = plateMesh(0.16, 0.5, 0.1, surface(cls.accent, 0.9, 0.02));
     scarfTail.position.set(-0.16, 1.36, -0.42);
     scarfTail.rotation.x = 0.35;
     body.add(pack, scarfTail);
@@ -237,34 +281,56 @@ export function buildHero(classId: ClassId): HeroRig {
   // Shoulders
   for (const sx of [-1, 1]) {
     if (classId === "bram") {
-      const pad = boxMesh(0.44, 0.3, 0.58, trim, 1.08);
+      const pad = plateMesh(0.44, 0.3, 0.58, armorTrim);
       pad.position.set(sx * (torsoW / 2 + 0.14), 1.44, 0);
       body.add(pad);
-      const stud = coneMesh(0.09, 0.2, accent, 1.1, 20);
-      stud.position.set(sx * (torsoW / 2 + 0.14), 1.66, 0);
+      const stud = limbMesh(0.07, 0.1, 0.22, accentPaint, 16);
+      stud.position.set(sx * (torsoW / 2 + 0.14), 1.68, 0);
       body.add(stud);
+      for (const sz of [-0.18, 0.18]) {
+        const rivet = studMesh(0.035, STEEL);
+        rivet.position.set(sx * (torsoW / 2 + 0.365), 1.44, sz);
+        body.add(rivet);
+      }
     } else {
-      const pad = boxMesh(0.28, 0.2, 0.44, trim, 1.09);
+      const pad = plateMesh(0.28, 0.2, 0.44, armorTrim);
       pad.position.set(sx * (torsoW / 2 + 0.08), 1.43, 0);
-      body.add(pad);
+      const rivet = studMesh(0.03, STEEL);
+      rivet.position.set(sx * (torsoW / 2 + 0.22), 1.43, 0);
+      body.add(pad, rivet);
     }
   }
 
   // Arms (left swings, right holds the gun forward)
   const armL = new THREE.Group();
   armL.position.set(-(torsoW / 2 + 0.12), 1.4, 0);
-  const armLMesh = boxMesh(classId === "bram" ? 0.26 : 0.2, 0.5, 0.24, primary, 1.09);
-  armLMesh.position.y = -0.26;
-  const handL = sphereMesh(0.13, dark, 1.12, 20, 14);
-  handL.position.y = -0.55;
-  armL.add(armLMesh, handL);
+  const armW = classId === "bram" ? 0.25 : 0.2;
+  const sleeveL = limbMesh(armW * 0.44, armW * 0.4, 0.34, cloth);
+  sleeveL.position.y = -0.2;
+  const plateL = plateMesh(armW, 0.3, 0.24, armor);
+  plateL.position.set(0, -0.19, 0.01);
+  const elbowL = studMesh(armW * 0.34, STEEL_DARK);
+  elbowL.position.set(0, -0.38, 0.12);
+  const bracerL = plateMesh(armW * 0.86, 0.24, 0.2, armorTrim);
+  bracerL.position.set(0, -0.45, 0);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), rubber);
+  handL.castShadow = true;
+  handL.position.y = -0.6;
+  armL.add(sleeveL, plateL, elbowL, bracerL, handL);
   body.add(armL);
 
   const armR = new THREE.Group();
   armR.position.set(torsoW / 2 + 0.12, 1.4, 0);
-  const armRMesh = boxMesh(classId === "bram" ? 0.26 : 0.2, 0.48, 0.24, primary, 1.09);
-  armRMesh.position.y = -0.25;
-  armR.add(armRMesh);
+  const sleeveR = limbMesh(armW * 0.44, armW * 0.4, 0.34, cloth);
+  sleeveR.position.y = -0.19;
+  const plateR = plateMesh(armW, 0.28, 0.24, armor);
+  plateR.position.set(0, -0.18, 0.01);
+  const bracerR = plateMesh(armW * 0.86, 0.22, 0.2, armorTrim);
+  bracerR.position.set(0, -0.43, 0);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), rubber);
+  handR.castShadow = true;
+  handR.position.y = -0.56;
+  armR.add(sleeveR, plateR, bracerR, handR);
   armR.rotation.x = -1.12;
   body.add(armR);
 
@@ -275,71 +341,85 @@ export function buildHero(classId: ClassId): HeroRig {
   // Head
   const head = new THREE.Group();
   head.position.set(0, 1.72, 0);
-  const neck = cylMesh(0.14, 0.17, 0.18, dark, 1.1, 24);
+  const neck = limbMesh(0.13, 0.16, 0.18, cloth, 16);
   neck.position.y = -0.3;
 
   if (classId === "bolt") {
-    const helm = sphereMesh(0.31, primary, 1.09);
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.31, 28, 20), armor);
+    helm.castShadow = true;
+    helm.receiveShadow = true;
     helm.scale.set(1, 0.96, 0.96);
-    const visor = boxMesh(0.42, 0.14, 0.1, "#20233a", 1.1);
-    visor.position.set(0, 0.03, 0.25);
-    const eye = boxMesh(0.32, 0.07, 0.05, accent, 1.12);
-    eye.position.set(0, 0.04, 0.3);
-    const ant = cylMesh(0.025, 0.025, 0.36, dark, 1.14, 18);
+    const visor = housingMesh(0.4, 0.15, 0.14);
+    visor.position.set(0, 0.03, 0.24);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.05), accentGlow);
+    eye.position.set(0, 0.04, 0.325);
+    const brow = plateMesh(0.42, 0.06, 0.14, armorTrim);
+    brow.position.set(0, 0.125, 0.25);
+    const ant = limbMesh(0.018, 0.025, 0.36, STEEL, 12);
     ant.position.set(0.16, 0.42, 0);
-    const tip = sphereMesh(0.075, accent, 1.14, 20, 14);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 12), accentGlow);
     tip.position.set(0.16, 0.62, 0);
-    const earL = cylMesh(0.09, 0.09, 0.08, accent, 1.1, 24);
+    const earL = limbMesh(0.095, 0.095, 0.09, BRASS, 20);
     earL.rotation.z = Math.PI / 2;
     earL.position.set(-0.3, 0.04, 0);
     const earR = earL.clone();
     earR.position.x = 0.3;
-    head.add(helm, visor, eye, ant, tip, earL, earR);
+    head.add(helm, visor, eye, brow, ant, tip, earL, earR);
   } else if (classId === "vex") {
-    const helm = boxMesh(0.48, 0.42, 0.44, primary, 1.09);
-    const visor = boxMesh(0.4, 0.12, 0.08, "#20233a", 1.12);
-    visor.position.set(0, 0.03, 0.22);
-    const eye = boxMesh(0.3, 0.055, 0.05, accent, 1.14);
-    eye.position.set(0, 0.04, 0.27);
+    const helm = plateMesh(0.48, 0.42, 0.44, armor);
+    const visor = housingMesh(0.4, 0.13, 0.1);
+    visor.position.set(0, 0.03, 0.2);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.055, 0.05), accentGlow);
+    eye.position.set(0, 0.04, 0.265);
+    const mask = plateMesh(0.32, 0.12, 0.12, armorTrim);
+    mask.position.set(0, -0.13, 0.19);
     for (const sx of [-1, 1]) {
-      const fin = coneMesh(0.13, 0.44, trim, 1.1, 20);
+      const fin = limbMesh(0.02, 0.13, 0.44, armorTrim, 12);
       fin.position.set(sx * 0.22, 0.4, -0.02);
       fin.rotation.z = -sx * 0.38;
       head.add(fin);
     }
-    const mask = boxMesh(0.3, 0.12, 0.08, trim, 1.12);
-    mask.position.set(0, -0.13, 0.22);
     head.add(helm, visor, eye, mask);
   } else if (classId === "bram") {
-    const helm = boxMesh(0.56, 0.44, 0.48, primary, 1.08);
-    const brow = boxMesh(0.6, 0.11, 0.52, trim, 1.08);
-    brow.position.set(0, 0.2, 0);
-    const visor = boxMesh(0.4, 0.1, 0.08, "#20233a", 1.12);
-    visor.position.set(0, 0.04, 0.24);
+    const helm = plateMesh(0.56, 0.44, 0.48, armor);
+    const brow = plateMesh(0.6, 0.12, 0.52, armorTrim);
+    brow.position.set(0, 0.21, 0);
+    const visor = housingMesh(0.42, 0.12, 0.1);
+    visor.position.set(0, 0.04, 0.22);
+    const amber = flat("#ffd166");
     for (const sx of [-1, 1]) {
-      const eye = boxMesh(0.1, 0.06, 0.05, "#ffd166", 1.14);
-      eye.position.set(sx * 0.11, 0.045, 0.28);
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.05), amber);
+      eye.position.set(sx * 0.11, 0.045, 0.275);
       head.add(eye);
     }
-    const jaw = boxMesh(0.44, 0.16, 0.14, "#d9c8a8", 1.1);
-    jaw.position.set(0, -0.15, 0.22);
-    const teeth = boxMesh(0.34, 0.05, 0.05, dark, false);
-    teeth.position.set(0, -0.12, 0.29);
-    head.add(helm, brow, visor, jaw, teeth);
-  } else {
-    const helm = boxMesh(0.46, 0.5, 0.42, primary, 1.08);
-    const crest = boxMesh(0.12, 0.36, 0.38, accent, 1.1);
-    crest.position.set(0, 0.42, -0.03);
-    const visor = boxMesh(0.42, 0.12, 0.08, "#20233a", 1.12);
-    visor.position.set(0, 0.04, 0.21);
-    const eye = boxMesh(0.32, 0.055, 0.05, accent, 1.14);
-    eye.position.set(0, 0.045, 0.26);
-    for (const sx of [-1, 1]) {
-      const cheek = boxMesh(0.09, 0.32, 0.32, trim, 1.1);
-      cheek.position.set(sx * 0.24, -0.06, 0.02);
-      head.add(cheek);
+    const jaw = plateMesh(0.44, 0.17, 0.15, paper);
+    jaw.position.set(0, -0.16, 0.2);
+    const grille = housingMesh(0.34, 0.06, 0.05);
+    grille.position.set(0, -0.15, 0.28);
+    for (const sx of [-0.2, 0.2]) {
+      const bolt = studMesh(0.032, STEEL);
+      bolt.position.set(sx, -0.1, 0.265);
+      head.add(bolt);
     }
-    head.add(helm, crest, visor, eye);
+    head.add(helm, brow, visor, jaw, grille);
+  } else {
+    const helm = plateMesh(0.46, 0.5, 0.42, armor);
+    const crest = plateMesh(0.12, 0.36, 0.38, accentPaint);
+    crest.position.set(0, 0.42, -0.03);
+    const crestBase = plateMesh(0.2, 0.08, 0.3, STEEL_DARK);
+    crestBase.position.set(0, 0.265, 0);
+    const visor = housingMesh(0.42, 0.13, 0.1);
+    visor.position.set(0, 0.04, 0.19);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.05), accentGlow);
+    eye.position.set(0, 0.045, 0.255);
+    for (const sx of [-1, 1]) {
+      const cheek = plateMesh(0.09, 0.32, 0.32, armorTrim);
+      cheek.position.set(sx * 0.24, -0.06, 0.02);
+      const bolt = studMesh(0.03, STEEL);
+      bolt.position.set(sx * 0.245, -0.06, 0.185);
+      head.add(cheek, bolt);
+    }
+    head.add(helm, crest, crestBase, visor, eye);
   }
   head.add(neck);
   body.add(head);
@@ -358,66 +438,94 @@ export function buildHero(classId: ClassId): HeroRig {
 
 export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId): THREE.Group {
   const g = new THREE.Group();
-  const body = "#31364f";
-  const metal = "#a6b0bf";
-  const grip = "#6b4226";
-  const accent = RARITY[rarity].color;
+  const wood = surface("#6b4226", 0.78, 0.06);
+  const accentPaint = surface(RARITY[rarity].color, 0.42, 0.45);
+  const accentGlow = flat(RARITY[rarity].color);
 
   const add = (mesh: THREE.Mesh, x = 0, y = 0, z = 0): THREE.Mesh => {
     mesh.position.set(x, y, z);
     g.add(mesh);
     return mesh;
   };
+  /** Rarity tell: a glowing energy cell let into both sides of the receiver. */
+  const cell = (x: number, y: number, z: number, h: number, d: number) => {
+    for (const sx of [-1, 1]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.014, h, d), accentGlow);
+      strip.position.set(sx * x, y, z);
+      g.add(strip);
+    }
+  };
 
   if (archetype === "sidearm") {
-    add(boxMesh(0.16, 0.22, 0.42, body, 1.1), 0, 0.08, 0.12);
-    const barrel = add(cylMesh(0.055, 0.055, 0.28, metal, 1.12, 24), 0, 0.11, 0.44);
+    add(plateMesh(0.16, 0.22, 0.42, GUNMETAL), 0, 0.08, 0.12);
+    const barrel = add(limbMesh(0.05, 0.055, 0.28, STEEL, 16), 0, 0.11, 0.44);
     barrel.rotation.x = Math.PI / 2;
-    add(boxMesh(0.175, 0.07, 0.2, accent, 1.12), 0, 0.205, 0.08);
-    const handle = add(boxMesh(0.13, 0.27, 0.16, grip, 1.12), 0, -0.12, -0.05);
+    const muzzle = add(limbMesh(0.06, 0.06, 0.05, BRASS, 16), 0, 0.11, 0.575);
+    muzzle.rotation.x = Math.PI / 2;
+    add(plateMesh(0.175, 0.075, 0.2, accentPaint), 0, 0.205, 0.08);
+    const handle = add(plateMesh(0.13, 0.27, 0.16, wood), 0, -0.12, -0.05);
     handle.rotation.x = 0.22;
+    for (const sx of [-1, 1]) add(studMesh(0.026, STEEL), sx * 0.083, 0.1, 0.04);
+    cell(0.085, 0.075, 0.14, 0.06, 0.22);
   } else if (archetype === "repeater") {
-    add(boxMesh(0.2, 0.24, 0.66, body, 1.08), 0, 0.08, 0.2);
+    add(plateMesh(0.2, 0.24, 0.66, GUNMETAL), 0, 0.08, 0.2);
     for (const ox of [-0.07, 0, 0.07]) {
-      const b = add(cylMesh(0.045, 0.045, 0.46, metal, 1.12, 24), ox, 0.1, 0.68);
+      const b = add(limbMesh(0.04, 0.045, 0.46, STEEL, 14), ox, 0.1, 0.68);
       b.rotation.x = Math.PI / 2;
+      const tip = add(limbMesh(0.052, 0.052, 0.05, BRASS, 14), ox, 0.1, 0.895);
+      tip.rotation.x = Math.PI / 2;
     }
-    const drum = add(cylMesh(0.17, 0.17, 0.26, accent, 1.08, 28), 0, -0.07, 0.16);
+    add(plateMesh(0.25, 0.15, 0.07, STEEL_DARK), 0, 0.1, 0.57);
+    add(plateMesh(0.25, 0.15, 0.07, STEEL_DARK), 0, 0.1, 0.8);
+    const drum = add(limbMesh(0.17, 0.17, 0.26, accentPaint, 24), 0, -0.07, 0.16);
     drum.rotation.z = Math.PI / 2;
-    add(boxMesh(0.16, 0.18, 0.3, grip, 1.1), 0, 0.03, -0.28);
-    const handle = add(boxMesh(0.13, 0.25, 0.15, grip, 1.12), 0, -0.15, -0.02);
+    add(plateMesh(0.16, 0.18, 0.3, wood), 0, 0.03, -0.28);
+    const handle = add(plateMesh(0.13, 0.25, 0.15, wood), 0, -0.15, -0.02);
     handle.rotation.x = 0.2;
+    cell(0.105, 0.08, 0.26, 0.06, 0.3);
   } else if (archetype === "scattergun") {
     for (const ox of [-0.085, 0.085]) {
-      const b = add(cylMesh(0.072, 0.072, 0.74, metal, 1.1, 24), ox, 0.1, 0.4);
+      const b = add(limbMesh(0.068, 0.072, 0.74, STEEL, 18), ox, 0.1, 0.4);
       b.rotation.x = Math.PI / 2;
     }
-    add(boxMesh(0.32, 0.22, 0.4, body, 1.08), 0, 0.05, 0.0);
-    add(boxMesh(0.34, 0.1, 0.14, accent, 1.1), 0, 0.12, 0.12);
-    add(boxMesh(0.27, 0.17, 0.22, grip, 1.08), 0, -0.04, 0.42);
-    const handle = add(boxMesh(0.14, 0.27, 0.3, grip, 1.08), 0, -0.08, -0.3);
+    add(plateMesh(0.33, 0.17, 0.07, BRASS), 0, 0.1, 0.75);
+    add(plateMesh(0.32, 0.22, 0.4, GUNMETAL), 0, 0.05, 0.0);
+    add(plateMesh(0.34, 0.1, 0.14, accentPaint), 0, 0.12, 0.12);
+    add(plateMesh(0.27, 0.17, 0.22, wood), 0, -0.04, 0.42);
+    const handle = add(plateMesh(0.14, 0.27, 0.3, wood), 0, -0.08, -0.3);
     handle.rotation.x = 0.3;
+    cell(0.165, 0.05, 0.1, 0.07, 0.16);
   } else if (archetype === "longrifle") {
-    const b = add(cylMesh(0.05, 0.05, 1.16, metal, 1.1, 24), 0, 0.12, 0.58);
+    const b = add(limbMesh(0.048, 0.055, 1.16, STEEL, 16), 0, 0.12, 0.58);
     b.rotation.x = Math.PI / 2;
-    const muzzle = add(cylMesh(0.085, 0.07, 0.16, accent, 1.1, 24), 0, 0.12, 1.16);
+    const muzzle = add(limbMesh(0.085, 0.07, 0.16, accentPaint, 20), 0, 0.12, 1.16);
     muzzle.rotation.x = Math.PI / 2;
-    add(boxMesh(0.2, 0.2, 0.72, body, 1.08), 0, 0.08, 0.04);
-    add(boxMesh(0.19, 0.22, 0.42, grip, 1.08), 0, 0.0, -0.42);
-    const scope = add(cylMesh(0.075, 0.075, 0.44, accent, 1.1, 24), 0, 0.32, 0.06);
+    add(plateMesh(0.2, 0.2, 0.72, GUNMETAL), 0, 0.08, 0.04);
+    add(plateMesh(0.19, 0.22, 0.42, wood), 0, 0.0, -0.42);
+    const scope = add(limbMesh(0.075, 0.075, 0.44, GUNMETAL, 20), 0, 0.32, 0.06);
     scope.rotation.x = Math.PI / 2;
-    add(boxMesh(0.06, 0.12, 0.08, body, 1.12), 0, 0.22, 0.0);
-    add(boxMesh(0.06, 0.12, 0.08, body, 1.12), 0, 0.22, 0.18);
+    for (const oz of [-0.02, 0.14]) {
+      const band = add(limbMesh(0.083, 0.083, 0.05, STEEL_DARK, 20), 0, 0.32, oz);
+      band.rotation.x = Math.PI / 2;
+    }
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.062, 24), accentGlow);
+    add(lens, 0, 0.32, 0.282);
+    add(plateMesh(0.06, 0.12, 0.08, GUNMETAL), 0, 0.22, 0.0);
+    add(plateMesh(0.06, 0.12, 0.08, GUNMETAL), 0, 0.22, 0.18);
+    cell(0.105, 0.08, 0.12, 0.06, 0.3);
   } else {
-    const barrel = add(cylMesh(0.17, 0.17, 0.5, body, 1.07, 28), 0, 0.12, 0.3);
+    const barrel = add(limbMesh(0.17, 0.17, 0.5, GUNMETAL, 28), 0, 0.12, 0.3);
     barrel.rotation.x = Math.PI / 2;
-    const ring = add(cylMesh(0.21, 0.21, 0.1, accent, 1.08, 28), 0, 0.12, 0.56);
+    const ring = add(limbMesh(0.21, 0.21, 0.1, accentPaint, 28), 0, 0.12, 0.56);
     ring.rotation.x = Math.PI / 2;
-    const drum = add(cylMesh(0.22, 0.22, 0.26, metal, 1.07, 28), 0, 0.06, -0.02);
+    const drum = add(limbMesh(0.22, 0.22, 0.26, STEEL_DARK, 28), 0, 0.06, -0.02);
     drum.rotation.z = Math.PI / 2;
-    add(boxMesh(0.28, 0.24, 0.36, body, 1.08), 0, 0.06, -0.14);
-    const handle = add(boxMesh(0.14, 0.27, 0.16, grip, 1.1), 0, -0.15, -0.16);
+    add(plateMesh(0.28, 0.24, 0.36, GUNMETAL), 0, 0.06, -0.14);
+    const handle = add(plateMesh(0.14, 0.27, 0.16, wood), 0, -0.15, -0.16);
     handle.rotation.x = 0.22;
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), flat("#1a1d26"));
+    add(bore, 0, 0.12, 0.556);
+    cell(0.145, 0.06, -0.14, 0.08, 0.24);
   }
   return g;
 }
@@ -831,36 +939,62 @@ export interface TurretRig {
 
 export function buildTurret(color: string): TurretRig {
   const group = new THREE.Group();
-  const metal = "#a6b0bf";
-  const dark = "#31364f";
-  const base = cylMesh(0.42, 0.58, 0.26, dark, 1.07, 24);
+  const armor = surface(color, 0.48, 0.42);
+  const base = limbMesh(0.42, 0.58, 0.26, STEEL_DARK, 28);
   base.position.y = 0.13;
+  group.add(base);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
-    const leg = boxMesh(0.16, 0.12, 0.5, metal, 1.08);
-    leg.position.set(Math.sin(a) * 0.42, 0.08, Math.cos(a) * 0.42);
+    const leg = plateMesh(0.16, 0.12, 0.5, STEEL);
+    leg.position.set(Math.sin(a) * 0.42, 0.09, Math.cos(a) * 0.42);
     leg.rotation.y = a;
-    group.add(leg);
+    const foot = plateMesh(0.2, 0.07, 0.16, RUBBER);
+    foot.position.set(Math.sin(a) * 0.64, 0.035, Math.cos(a) * 0.64);
+    foot.rotation.y = a;
+    group.add(leg, foot);
   }
-  const post = cylMesh(0.14, 0.2, 0.6, color, 1.07, 24);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const bolt = studMesh(0.04, STEEL);
+    bolt.position.set(Math.sin(a) * 0.55, 0.22, Math.cos(a) * 0.55);
+    group.add(bolt);
+  }
+  const post = limbMesh(0.14, 0.2, 0.6, armor, 20);
   post.position.y = 0.56;
+  const collar = limbMesh(0.21, 0.24, 0.09, BRASS, 24);
+  collar.position.y = 0.885;
+  group.add(post, collar);
+
   const head = new THREE.Group();
   head.position.y = 1.02;
-  const shell = boxMesh(0.5, 0.36, 0.54, color, 1.07);
-  const eye = glowMesh(new THREE.BoxGeometry(0.3, 0.08, 0.05), "#ffd166");
-  eye.position.set(0, 0.05, 0.29);
+  const shell = plateMesh(0.5, 0.36, 0.54, armor);
+  const socket = housingMesh(0.34, 0.11, 0.08);
+  socket.position.set(0, 0.05, 0.27);
+  const amber = flat("#ffd166");
+  const eye = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.07, 0.05), amber);
+  eye.position.set(0, 0.05, 0.315);
   for (const ox of [-0.11, 0.11]) {
-    const barrel = cylMesh(0.06, 0.06, 0.62, metal, 1.1, 24);
+    const barrel = limbMesh(0.055, 0.06, 0.62, STEEL, 16);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(ox, 0.0, 0.52);
-    head.add(barrel);
+    const muzzle = limbMesh(0.07, 0.07, 0.06, BRASS, 16);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(ox, 0.0, 0.82);
+    head.add(barrel, muzzle);
   }
-  const dish = cylMesh(0.18, 0.18, 0.05, dark, 1.1, 24);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-0.16, 0.16]) {
+      const bolt = studMesh(0.03, STEEL);
+      bolt.position.set(sx * 0.252, 0.09, sz);
+      head.add(bolt);
+    }
+  }
+  const dish = limbMesh(0.18, 0.18, 0.05, STEEL_DARK, 24);
   dish.position.y = 0.24;
-  const glow = glowMesh(new THREE.SphereGeometry(0.09, 20, 14), "#ffd166");
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.09, 20, 14), amber);
   glow.position.y = 0.36;
-  head.add(shell, eye, dish, glow);
-  group.add(base, post, head);
+  head.add(shell, socket, eye, dish, glow);
+  group.add(head);
   return { group, head, glow };
 }
 
