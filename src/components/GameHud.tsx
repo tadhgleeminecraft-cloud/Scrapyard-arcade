@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import type { HudAbility, HudDrop, HudSnapshot, HudWeapon } from "@/game/world";
 import { getClass, type ClassId } from "@/lib/classes";
-import { ARCHETYPES, MODS, RARITY } from "@/lib/loot";
+import { ARCHETYPES, ELEMENTS, MODS, RARITY } from "@/lib/loot";
 import { formatClock, formatNumber } from "@/lib/palette";
 import { cn } from "@/lib/utils";
 import MiniRadar from "@/components/MiniRadar";
@@ -412,6 +412,7 @@ function WeaponCard({
   onSelect: (slot: number) => void;
 }) {
   const rarity = RARITY[weapon.rarity];
+  const element = ELEMENTS[weapon.element];
   const mods = weapon.mods.map((m) => MODS[m].short).join(" · ");
   return (
     <button
@@ -448,11 +449,19 @@ function WeaponCard({
       <p className={cn("mt-1 truncate font-display font-bold leading-tight", isTouch ? "text-[11px]" : "text-xs sm:text-sm")}>
         {weapon.name}
       </p>
-      {!isTouch && (
-        <p className="truncate font-display text-[10px] font-semibold uppercase tracking-wider text-ink/55">
-          {ARCHETYPES[weapon.archetype].label} · {Math.round(weapon.dps)} DPS
-        </p>
-      )}
+      <div className={cn("flex items-center gap-1", isTouch ? "mt-0.5" : "mt-0.5")}>
+        <span
+          className="shrink-0 rounded px-1 py-0.5 font-display text-[8px] font-bold uppercase leading-none tracking-wider text-ink"
+          style={{ background: element.color }}
+        >
+          {element.short}
+        </span>
+        {!isTouch && (
+          <span className="truncate font-display text-[10px] font-semibold uppercase tracking-wider text-ink/55">
+            {ARCHETYPES[weapon.archetype].label} · {Math.round(weapon.dps)} DPS
+          </span>
+        )}
+      </div>
 
       <div className="mt-1 flex items-end justify-between gap-1">
         <span
@@ -498,6 +507,7 @@ function DropPrompt({
   onInteract: () => void;
 }) {
   const rarity = RARITY[drop.rarity];
+  const element = ELEMENTS[drop.element];
   const delta = Math.round(drop.compareDps * 10) / 10;
   return (
     <div className="pointer-events-auto w-[min(88vw,21rem)] animate-glide-in rounded-2xl ink-border bg-paper p-2 ink-shadow">
@@ -511,6 +521,12 @@ function DropPrompt({
           </div>
           <p className="truncate font-bang text-base leading-tight">{drop.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1 font-display text-[10px] font-bold uppercase tracking-wide text-ink/65">
+            <span
+              className="rounded px-1 py-0.5 leading-none text-ink"
+              style={{ background: element.color }}
+            >
+              {element.label}
+            </span>
             <span>{Math.round(drop.dps)} DPS</span>
             <span
               className={cn(
@@ -522,6 +538,9 @@ function DropPrompt({
               {delta} vs slot {slot + 1}
             </span>
           </p>
+          {drop.element !== "kinetic" && (
+            <p className="mt-0.5 truncate text-[10px] leading-snug text-ink/70">{element.desc}</p>
+          )}
           {drop.mods.length > 0 && (
             <p className="mt-0.5 truncate font-display text-[9px] font-bold uppercase tracking-wide text-ink/55">
               {drop.mods.map((m) => MODS[m].label).join(" · ")}

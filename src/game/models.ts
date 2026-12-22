@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { getClass, type ClassId } from "@/lib/classes";
-import { RARITY, type ArchetypeId, type RarityId, type Weapon } from "@/lib/loot";
+import { ELEMENTS, RARITY, type ArchetypeId, type ElementId, type RarityId, type Weapon } from "@/lib/loot";
 import { INK } from "@/lib/palette";
 import type { DropKind, EnemyKind } from "@/game/world";
 
@@ -436,11 +436,11 @@ export function buildHero(classId: ClassId): HeroRig {
 
 // ------------------------------------------------------------------ weapons
 
-export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId): THREE.Group {
+export function buildWeaponModel(archetype: ArchetypeId, rarity: RarityId, element: ElementId = "kinetic"): THREE.Group {
   const g = new THREE.Group();
   const wood = surface("#6b4226", 0.78, 0.06);
   const accentPaint = surface(RARITY[rarity].color, 0.42, 0.45);
-  const accentGlow = flat(RARITY[rarity].color);
+  const accentGlow = flat(element === "kinetic" ? RARITY[rarity].color : ELEMENTS[element].color);
 
   const add = (mesh: THREE.Mesh, x = 0, y = 0, z = 0): THREE.Mesh => {
     mesh.position.set(x, y, z);
@@ -1032,7 +1032,15 @@ export interface DropRig {
 
 export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon): DropRig {
   const group = new THREE.Group();
-  const color = kind === "weapon" ? RARITY[rarity].color : kind === "health" ? "#2fbf71" : "#3b9dff";
+  const element = weapon?.element ?? "kinetic";
+  const color =
+    kind === "weapon"
+      ? element === "kinetic"
+        ? RARITY[rarity].color
+        : ELEMENTS[element].color
+      : kind === "health"
+        ? "#2fbf71"
+        : "#3b9dff";
 
   const pedestal = cylMesh(0.62, 0.74, 0.12, "#e9c88f", 1.06, 28);
   pedestal.position.y = 0.06;
@@ -1049,7 +1057,7 @@ export function buildDropRig(kind: DropKind, rarity: RarityId, weapon?: Weapon):
   const spinner = new THREE.Group();
   spinner.position.y = 1.12;
   if (kind === "weapon" && weapon) {
-    const gun = buildWeaponModel(weapon.archetype, weapon.rarity);
+    const gun = buildWeaponModel(weapon.archetype, weapon.rarity, weapon.element);
     gun.scale.setScalar(1.5);
     gun.position.y = -0.08;
     spinner.add(gun);

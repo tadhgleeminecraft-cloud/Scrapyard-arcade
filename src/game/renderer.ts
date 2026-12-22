@@ -21,7 +21,7 @@ import {
 } from "@/game/models";
 import { ARENA_RADIUS, type DropKind, type EnemyKind, type Game, type GameEvent } from "@/game/world";
 import { getClass, type ClassId } from "@/lib/classes";
-import { RARITY } from "@/lib/loot";
+import { ELEMENTS, RARITY, type ElementalId } from "@/lib/loot";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -180,6 +180,7 @@ export class GameRenderer {
   private readonly cacheRig: CacheRig;
   private readonly turretRig: TurretRig;
   private emberTimer = 0;
+  private statusTimer = 0;
   private envTarget: THREE.WebGLRenderTarget | null = null;
 
   constructor(canvas: HTMLCanvasElement, classId: ClassId) {
@@ -453,7 +454,13 @@ export class GameRenderer {
     switch (ev.type) {
       case "shot": {
         const turret = !!ev.turret;
-        const color = turret ? "#7fe8ff" : ev.crit ? "#ffe066" : RARITY[ev.rarity].color;
+        const color = turret
+          ? "#7fe8ff"
+          : ev.element !== "kinetic"
+            ? ELEMENTS[ev.element].color
+            : ev.crit
+              ? "#ffe066"
+              : RARITY[ev.rarity].color;
         const thickness = turret ? 0.045 : ev.crit ? 0.11 : ev.archetype === "longrifle" ? 0.09 : 0.065;
         const life = ev.archetype === "longrifle" ? 0.11 : ev.archetype === "thumper" ? 0.09 : 0.065;
         this.emitTracer(ev.fromX, 1.14, ev.fromZ, ev.toX, 1.02, ev.toZ, color, thickness, life);
@@ -527,7 +534,12 @@ export class GameRenderer {
         break;
       }
       case "pickup": {
-        const color = ev.kind === "weapon" && ev.rarity ? RARITY[ev.rarity].color : DROP_COLOR[ev.kind];
+        const color =
+          ev.kind === "weapon" && ev.element && ev.element !== "kinetic"
+            ? ELEMENTS[ev.element].color
+            : ev.kind === "weapon" && ev.rarity
+              ? RARITY[ev.rarity].color
+              : DROP_COLOR[ev.kind];
         const radius = ev.kind === "weapon" ? 1.7 : 1.1;
         this.emitRing(ev.x, ev.z, radius, color, 0.36);
         this.emitBurst(ev.x, 0.9, ev.z, ev.kind === "weapon" ? 12 : 7, color, 5, 0.95, 10, 0.9);
@@ -584,6 +596,33 @@ export class GameRenderer {
         this.emitBurst(ev.x, 0.8, ev.z, 16, "#ffd166", 4.5, 0.95, 5, 1.5);
         break;
       }
+      case "status": {
+        const color = ELEMENTS[ev.element].color;
+        this.emitRing(ev.x, ev.z, ev.element === "shock" ? 1.5 : 1.0, color, 0.3);
+        this.emitBurst(ev.x, 1.0, ev.z, 5, color, 4.5, 0.75, ev.element === "incendiary" ? -1.5 : 9, 0.7);
+        break;
+      }
+      case "statusTick": {
+        const color = ELEMENTS[ev.element].color;
+        const fire = ev.element === "incendiary";
+        this.emitParticle(
+          ev.x + (Math.random() - 0.5) * 0.9,
+          0.8 + Math.random() * 1.1,
+          ev.z + (Math.random() - 0.5) * 0.9,
+          (Math.random() - 0.5) * 0.9,
+          fire ? 1.4 + Math.random() * 1.2 : 0.3,
+          (Math.random() - 0.5) * 0.9,
+          color,
+          0.42,
+          0.7,
+          fire ? -1.4 : 9,
+        );
+        break;
+      }
+      case "arc": {
+        this.emitArc(ev.fromX, ev.fromZ, ev.toX, ev.toZ);
+        break;
+      }
       case "wave": {
         if (ev.boss) this.shake = Math.min(1.6, this.shake + 0.45);
         break;
@@ -591,6 +630,32 @@ export class GameRenderer {
       default:
         break;
     }
+  }
+
+  /** Jagged lightning ribbon between two points, for shock chains. */
+  private emitArc(fromX: number, fromZ: number, toX: number, toZ: number): void {
+    const color = ELEMENTS.shock.color;
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len;
+    const nz = dx / len;
+    const segs = 4;
+    let px = fromX;
+    let pz = fromZ;
+    let py = 0.95;
+    for (let i = 1; i <= segs; i++) {
+      const t = i / segs;
+      const jitter = i === segs ? 0 : (Math.random() - 0.5) * 0.9;
+      const ex = fromX + dx * t + nx * jitter;
+      const ez = fromZ + dz * t + nz * jitter;
+      const ey = i === segs ? 0.95 : py + (Math.random() - 0.5) * 0.6;
+      this.emitTracer(px, py, pz, ex, ey, ez, color, 0.075, 0.15);
+      px = ex;
+      py = ey;
+      pz = ez;
+    }
+    this.emitBurst(toX, 0.95, toZ, 3, color, 3.5, 0.55, 8, 0.8);
   }
 
   // ----------------------------------------------------------------- effects
@@ -777,7 +842,7 @@ export class GameRenderer {
 
     // Weapon swap
     const w = p.weapons[p.slot];
-    const key = `${w.archetype}|${w.rarity}`;
+    const key = `${w.archetype}|${w.rarity}|${w.element}`;
     if (key !== this.viewKey) {
       this.viewKey = key;
       while (this.viewRig.children.length > 0) {
@@ -785,7 +850,7 @@ export class GameRenderer {
         this.viewRig.remove(child);
         disposeObject(child);
       }
-      const gun = buildWeaponModel(w.archetype, w.rarity);
+      const gun = buildWeaponModel(w.archetype, w.rarity, w.element);
       gun.scale.setScalar(0.92);
       this.viewRig.add(gun);
     }
@@ -1042,7 +1107,49 @@ export class GameRenderer {
         rig.hpGroup.scale.setScalar(e.kind === "foreman" ? 1.5 : e.kind === "brute" ? 1.25 : 1);
         rig.hpFill.scale.x = clamp(e.hp / e.maxHp, 0.001, 1);
         const fillMat = rig.hpFill.material as THREE.MeshBasicMaterial;
-        fillMat.color.set(e.enraged ? "#ffd166" : e.kind === "foreman" ? "#ff4b6e" : "#f2543d");
+        const statusColor =
+          e.stunTimer > 0
+            ? ELEMENTS.shock.color
+            : e.chillTimer > 0
+              ? ELEMENTS.cryo.color
+              : e.burnTimer > 0
+                ? ELEMENTS.incendiary.color
+                : e.corrodeTimer > 0
+                  ? ELEMENTS.corrosive.color
+                  : null;
+        fillMat.color.set(
+          statusColor ?? (e.enraged ? "#ffd166" : e.kind === "foreman" ? "#ff4b6e" : "#f2543d"),
+        );
+      }
+
+      // Lingering status trail: a slow, rate-limited trickle so crowds stay readable.
+      if (e.spawnTimer <= 0 && (e.burnTimer > 0 || e.chillTimer > 0 || e.stunTimer > 0 || e.corrodeTimer > 0)) {
+        this.statusTimer += dt;
+        if (this.statusTimer >= 0.1) {
+          this.statusTimer = 0;
+          const element: ElementalId =
+            e.stunTimer > 0
+              ? "shock"
+              : e.chillTimer > 0
+                ? "cryo"
+                : e.burnTimer > 0
+                  ? "incendiary"
+                  : "corrosive";
+          const color = ELEMENTS[element].color;
+          const h = rig.height * scale * (0.25 + Math.random() * 0.55);
+          this.emitParticle(
+            e.x + (Math.random() - 0.5) * e.radius * 1.3,
+            h,
+            e.z + (Math.random() - 0.5) * e.radius * 1.3,
+            (Math.random() - 0.5) * 0.7,
+            element === "incendiary" ? 1.3 : element === "cryo" ? -0.15 : 0.35,
+            (Math.random() - 0.5) * 0.7,
+            color,
+            0.34 + Math.random() * 0.2,
+            element === "shock" ? 0.6 : 0.55,
+            element === "incendiary" ? -1.2 : element === "cryo" ? 0.6 : 8,
+          );
+        }
       }
 
       // Telegraph danger zone

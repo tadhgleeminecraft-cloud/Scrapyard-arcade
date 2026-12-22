@@ -5,9 +5,12 @@
 import { getClass, type ClassId } from "@/lib/classes";
 import {
   backupWeapon,
+  ELEMENTS,
   rollWeapon,
   starterWeapon,
   type ArchetypeId,
+  type ElementId,
+  type ElementalId,
   type ModId,
   type RarityId,
   type Weapon,
@@ -228,6 +231,15 @@ export interface Enemy {
   patternIndex: number;
   enraged: boolean;
   dead: boolean;
+  burnTimer: number;
+  burnDps: number;
+  burnTick: number;
+  chillTimer: number;
+  stunTimer: number;
+  corrodeTimer: number;
+  corrodeDps: number;
+  corrodeStacks: number;
+  corrodeTick: number;
 }
 
 export interface EnemyShot {
@@ -325,6 +337,7 @@ export type GameEvent =
       crit: boolean;
       rarity: RarityId;
       archetype: ArchetypeId;
+      element: ElementId;
       turret?: boolean;
     }
   | { type: "explosion"; x: number; z: number; radius: number; color: string }
@@ -332,7 +345,7 @@ export type GameEvent =
   | { type: "kill"; x: number; z: number; kind: EnemyKind; boss: boolean }
   | { type: "hurt"; amount: number; shield: boolean; x: number; z: number }
   | { type: "shieldBreak"; x: number; z: number }
-  | { type: "pickup"; kind: DropKind; x: number; z: number; rarity?: RarityId }
+  | { type: "pickup"; kind: DropKind; x: number; z: number; rarity?: RarityId; element?: ElementId }
   | { type: "ability"; classId: ClassId; x: number; z: number }
   | { type: "enemyShot"; x: number; z: number; kind: EnemyKind }
   | { type: "slam"; x: number; z: number; radius: number }
@@ -349,12 +362,16 @@ export type GameEvent =
   | { type: "cacheSpawn"; x: number; z: number }
   | { type: "cache"; x: number; z: number; bonus: number }
   | { type: "impact"; x: number; z: number }
-  | { type: "jump" };
+  | { type: "jump" }
+  | { type: "status"; element: ElementalId; x: number; z: number }
+  | { type: "statusTick"; element: "incendiary" | "corrosive"; x: number; z: number; damage: number }
+  | { type: "arc"; fromX: number; fromZ: number; toX: number; toZ: number };
 
 export interface HudWeapon {
   name: string;
   rarity: RarityId;
   archetype: ArchetypeId;
+  element: ElementId;
   dps: number;
   mods: ModId[];
   level: number;
@@ -368,6 +385,7 @@ export interface HudDrop {
   name: string;
   rarity: RarityId;
   archetype: ArchetypeId;
+  element: ElementId;
   dps: number;
   mods: ModId[];
   level: number;
@@ -541,6 +559,7 @@ export class Game {
     this.updateTurret(dt);
     this.updateEnemies(dt);
     this.updateShots(dt);
+    this.updateStatuses(dt);
     this.updateDrops(dt);
     this.updateCache(dt);
     if (this.player.alive) this.updateWaves(dt);
@@ -732,7 +751,7 @@ export class Game {
         const crit = guaranteed || this.rng() < w.critChance;
         if (h === 0) firstCrit = crit;
         const dmg = baseDmg * (crit ? critMult : 1);
-        this.damageEnemy(enemy, dmg, crit, dx, dz, 0.55);
+        this.hitEnemy(enemy, dmg, crit, dx, dz, 0.55, w.element);
         if (h === chosen.length - 1) {
           impactX = p.x + dx * Math.min(range, t);
           impactZ = p.z + dz * Math.min(range, t);
@@ -748,6 +767,7 @@ export class Game {
         crit: firstCrit,
         rarity: w.rarity,
         archetype: w.archetype,
+        element: w.element,
       });
       firstCrit = false;
 
@@ -760,10 +780,16 @@ export class Game {
           if (chosen.some((c) => c.enemy === e)) continue;
           const dd = Math.hypot(e.x - bx, e.z - bz);
           if (dd <= w.aoe + e.radius) {
-            this.damageEnemy(e, blastDmg, false, (e.x - bx) / (dd || 1), (e.z - bz) / (dd || 1), 0.8);
+            this.hitEnemy(e, blastDmg, false, (e.x - bx) / (dd || 1), (e.z - bz) / (dd || 1), 0.8, w.element);
           }
         }
-        this.events.push({ type: "explosion", x: bx, z: bz, radius: w.aoe, color: "#f5a524" });
+        this.events.push({
+          type: "explosion",
+          x: bx,
+          z: bz,
+          radius: w.aoe,
+          color: w.element === "kinetic" ? "#f5a524" : ELEMENTS[w.element].color,
+        });
       }
     }
 
@@ -921,13 +947,130 @@ export class Game {
     this.events.push({ type: "cacheSpawn", x: spot.x, z: spot.z });
   }
 
-  private damageEnemy(e: Enemy, amount: number, crit: boolean, dirX: number, dirZ: number, knock: number): void {
+  /** Player weapon hit: chilled targets are brittle, then the elemental status lands. */
+  private hitEnemy(e: Enemy, amount: number, crit: boolean, dirX: number, dirZ: number, knock: number, element: ElementId): void {
+    if (e.dead) return;
+    const dmg = e.chillTimer > 0 ? amount * 1.15 : amount;
+    this.damageEnemy(e, dmg, crit, dirX, dirZ, knock);
+    if (!e.dead && element !== "kinetic") this.applyElement(e, element, dmg);
+  }
+
+  private applyElement(e: Enemy, element: ElementalId, dmg: number): void {
+    const boss = e.kind === "foreman";
+    switch (element) {
+      case "incendiary": {
+        const fresh = e.burnTimer <= 0;
+        e.burnTimer = Math.max(e.burnTimer, 3.5);
+        e.burnDps = Math.max(e.burnDps, Math.max(3, dmg * 0.22));
+        if (fresh) {
+          e.burnTick = 0.4;
+          this.events.push({ type: "status", element, x: e.x, z: e.z });
+        }
+        break;
+      }
+      case "cryo": {
+        const fresh = e.chillTimer <= 0;
+        e.chillTimer = Math.max(e.chillTimer, 3);
+        if (fresh) this.events.push({ type: "status", element, x: e.x, z: e.z });
+        break;
+      }
+      case "corrosive": {
+        const fresh = e.corrodeTimer <= 0;
+        e.corrodeTimer = Math.max(e.corrodeTimer, 5);
+        e.corrodeStacks = Math.min(3, e.corrodeStacks + 1);
+        e.corrodeDps = Math.max(e.corrodeDps, Math.max(2, dmg * 0.1));
+        if (fresh) {
+          e.corrodeTick = 0.5;
+          this.events.push({ type: "status", element, x: e.x, z: e.z });
+        }
+        break;
+      }
+      case "shock": {
+        const stunned = e.stunTimer > 0;
+        e.stunTimer = Math.max(e.stunTimer, boss ? 0.15 : 0.4);
+        if (!stunned) {
+          this.events.push({ type: "status", element, x: e.x, z: e.z });
+          this.chainShock(e, dmg);
+        }
+        break;
+      }
+    }
+  }
+
+  /** Shock arc: leaps to the two closest other hostiles. Chain hops do not re-trigger. */
+  private chainShock(from: Enemy, dmg: number): void {
+    const near = this.enemies
+      .filter((o) => o !== from && !o.dead && o.spawnTimer <= 0 && Math.hypot(o.x - from.x, o.z - from.z) <= 6)
+      .sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z))
+      .slice(0, 2);
+    let px = from.x;
+    let pz = from.z;
+    let amount = dmg * 0.45;
+    for (const t of near) {
+      this.events.push({ type: "arc", fromX: px, fromZ: pz, toX: t.x, toZ: t.z });
+      px = t.x;
+      pz = t.z;
+      this.damageEnemy(t, amount, false, 0, 0, 0);
+      amount *= 0.55;
+    }
+  }
+
+  private updateStatuses(dt: number): void {
+    for (const e of this.enemies) {
+      if (e.dead || e.spawnTimer > 0) continue;
+      if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
+      if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
+
+      if (e.burnTimer > 0) {
+        e.burnTimer -= dt;
+        e.burnTick -= dt;
+        while (e.burnTick <= 0 && e.burnTimer > 0 && !e.dead) {
+          e.burnTick += 0.4;
+          const tick = e.burnDps * 0.4;
+          this.events.push({ type: "statusTick", element: "incendiary", x: e.x, z: e.z, damage: tick });
+          this.damageEnemy(e, tick, false, 0, 0, 0, true);
+        }
+        if (e.burnTimer <= 0) {
+          e.burnTimer = 0;
+          e.burnDps = 0;
+        }
+      }
+
+      if (e.corrodeTimer > 0) {
+        e.corrodeTimer -= dt;
+        e.corrodeTick -= dt;
+        while (e.corrodeTick <= 0 && e.corrodeTimer > 0 && !e.dead) {
+          e.corrodeTick += 0.5;
+          const tick = e.corrodeDps * e.corrodeStacks * 0.5;
+          this.events.push({ type: "statusTick", element: "corrosive", x: e.x, z: e.z, damage: tick });
+          this.damageEnemy(e, tick, false, 0, 0, 0, true);
+        }
+        if (e.corrodeTimer <= 0) {
+          e.corrodeTimer = 0;
+          e.corrodeDps = 0;
+          e.corrodeStacks = 0;
+        }
+      }
+    }
+  }
+
+  private damageEnemy(
+    e: Enemy,
+    amount: number,
+    crit: boolean,
+    dirX: number,
+    dirZ: number,
+    knock: number,
+    quiet = false,
+  ): void {
     if (e.dead) return;
     e.hp -= amount;
-    e.hitFlash = 0.16;
-    e.kx += dirX * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
-    e.kz += dirZ * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
-    this.events.push({ type: "hit", x: e.x, z: e.z, crit, damage: amount, kind: e.kind });
+    if (!quiet) {
+      e.hitFlash = 0.16;
+      e.kx += dirX * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
+      e.kz += dirZ * knock * (e.kind === "brute" ? 5 : e.kind === "foreman" ? 0 : 11);
+      this.events.push({ type: "hit", x: e.x, z: e.z, crit, damage: amount, kind: e.kind });
+    }
     if (e.hp <= 0) this.killEnemy(e);
   }
 
@@ -1097,6 +1240,7 @@ export class Game {
           crit: false,
           rarity: "uncommon",
           archetype: "repeater",
+          element: "kinetic",
           turret: true,
         });
       }
@@ -1128,9 +1272,11 @@ export class Game {
 
       let tvx = 0;
       let tvz = 0;
-      const speed = e.speed * (e.kind === "foreman" && e.enraged ? 1.3 : 1);
+      const speed = e.speed * (e.kind === "foreman" && e.enraged ? 1.3 : 1) * (e.chillTimer > 0 ? 0.55 : 1);
 
-      if (e.telegraph) {
+      if (e.stunTimer > 0) {
+        // Stunned: movement and attacks wait out the shock.
+      } else if (e.telegraph) {
         e.telegraph.timer -= dt;
         if (e.telegraph.timer <= 0) {
           this.fireSlam(e);
@@ -1416,6 +1562,7 @@ export class Game {
     const open = this.pickOpenPoint(7, 15);
     const weapon = rollWeapon(Math.max(1, this.wave), this.rng, {
       minRarity: this.wave >= 9 ? "uncommon" : undefined,
+      element: "random",
     });
     this.spawnWeaponDrop(weapon, open.x, open.z);
 
@@ -1530,6 +1677,15 @@ export class Game {
       patternIndex: 0,
       enraged: false,
       dead: false,
+      burnTimer: 0,
+      burnDps: 0,
+      burnTick: 0,
+      chillTimer: 0,
+      stunTimer: 0,
+      corrodeTimer: 0,
+      corrodeDps: 0,
+      corrodeStacks: 0,
+      corrodeTick: 0,
     };
     this.enemies.push(e);
     this.events.push({ type: "spawn", x, z, kind });
@@ -1642,7 +1798,14 @@ export class Game {
     drop.age = 0;
     drop.life = Math.max(drop.life, 30);
     p.fireTimer = Math.max(p.fireTimer, 0.22);
-    this.events.push({ type: "pickup", kind: "weapon", x: drop.x, z: drop.z, rarity: drop.weapon.rarity });
+    this.events.push({
+      type: "pickup",
+      kind: "weapon",
+      x: drop.x,
+      z: drop.z,
+      rarity: drop.weapon.rarity,
+      element: drop.weapon.element,
+    });
     return true;
   }
 
@@ -1679,6 +1842,7 @@ export class Game {
       name: w.name,
       rarity: w.rarity,
       archetype: w.archetype,
+      element: w.element,
       dps: w.dps,
       mods: w.mods,
       level: w.level,
@@ -1703,6 +1867,7 @@ export class Game {
         name: near.weapon.name,
         rarity: near.weapon.rarity,
         archetype: near.weapon.archetype,
+        element: near.weapon.element,
         dps: near.weapon.dps,
         mods: near.weapon.mods,
         level: near.weapon.level,

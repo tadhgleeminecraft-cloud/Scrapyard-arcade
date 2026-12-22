@@ -6,6 +6,7 @@ import { Game, STEP, type HudSnapshot } from "@/game/world";
 import { GameRenderer } from "@/game/renderer";
 import { SfxEngine } from "@/game/sfx";
 import { getClass, type ClassId } from "@/lib/classes";
+import { ELEMENTAL_IDS, ELEMENTS } from "@/lib/loot";
 import { formatClock, formatNumber } from "@/lib/palette";
 import { saveRun, type SavedRunResult } from "@/lib/records";
 import { loadMuted, saveMuted } from "@/lib/audioPrefs";
@@ -508,6 +509,26 @@ const GameScreen = ({ classId }: GameScreenProps) => {
                 Passive · {cls.passive.name}
               </p>
               <p className="mt-0.5 text-xs leading-snug text-ink/80">{cls.passive.desc}</p>
+            </div>
+            <div className="rounded-xl border-2 border-ink bg-cream px-3 py-2">
+              <p className="font-display text-[9px] font-bold uppercase tracking-[0.2em] text-ink/55">
+                Elemental ammo
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {ELEMENTAL_IDS.map((id) => (
+                  <span
+                    key={id}
+                    className="rounded-md px-1.5 py-0.5 font-display text-[9px] font-bold uppercase leading-none tracking-wider text-ink"
+                    style={{ background: ELEMENTS[id].color }}
+                  >
+                    {ELEMENTS[id].label}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-ink/75">
+                Rarer guns roll with status effects: burn, chain-stun, chill and brittle, or stacking acid.
+                The starter Rook is kinetic; your backup Chatterbox already arcs shock.
+              </p>
             </div>
           </div>
 

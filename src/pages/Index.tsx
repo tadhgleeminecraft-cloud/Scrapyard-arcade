@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 const FEATURES = [
   {
     title: "Loot that rolls itself",
-    body: "Sidearms to thumpers, common to legendary, with six stackable modifiers. Swap mid-fight — your old iron stays on the ground.",
+    body: "Sidearms to thumpers, common to legendary, with stackable modifiers and elemental ammo — fire, shock, cryo and acid. Swap mid-fight and your old iron stays on the ground.",
     color: "#3b9dff",
     icon: Sparkles,
   },

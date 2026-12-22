@@ -299,6 +299,37 @@ export class SfxEngine {
           this.burst(0.12, 0.07, "highpass", 1400, 2600, 1.4);
         }
         break;
+      case "status":
+        if (this.gate(`status-${ev.element}`, 0.09)) {
+          if (ev.element === "incendiary") {
+            this.burst(0.22, 0.12, "bandpass", 1300, 480, 1.1);
+          } else if (ev.element === "shock") {
+            this.tone("square", 1700, 640, 0.08, 0.06);
+            this.tone("triangle", 980, 1500, 0.07, 0.05, 0.03);
+          } else if (ev.element === "cryo") {
+            this.tone("sine", 1900, 1450, 0.18, 0.07);
+            this.burst(0.14, 0.08, "highpass", 5200, 3600, 1.2);
+          } else {
+            this.tone("sawtooth", 190, 96, 0.2, 0.07);
+            this.burst(0.18, 0.09, "bandpass", 520, 280, 1.4);
+          }
+        }
+        break;
+      case "statusTick":
+        if (this.gate(`statusTick-${ev.element}`, 0.16)) {
+          if (ev.element === "incendiary") {
+            this.burst(0.07, 0.06, "bandpass", 900, 520, 1.2);
+          } else {
+            this.tone("triangle", 130, 78, 0.08, 0.05);
+          }
+        }
+        break;
+      case "arc":
+        if (this.gate("arc", 0.07)) {
+          this.tone("sawtooth", 2200, 620, 0.07, 0.045);
+          this.burst(0.05, 0.05, "highpass", 4200, 2200, 1.3);
+        }
+        break;
       default:
         break;
     }

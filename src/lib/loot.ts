@@ -22,6 +22,76 @@ export const RARITY: Record<RarityId, RarityInfo> = {
 
 export const RARITY_ORDER: RarityId[] = ["common", "uncommon", "rare", "epic", "legendary"];
 
+export type ElementId = "kinetic" | "incendiary" | "shock" | "cryo" | "corrosive";
+export type ElementalId = Exclude<ElementId, "kinetic">;
+
+export interface ElementInfo {
+  id: ElementId;
+  label: string;
+  /** Compact tag shown on weapon cards and drops. */
+  short: string;
+  color: string;
+  desc: string;
+}
+
+export const ELEMENTS: Record<ElementId, ElementInfo> = {
+  kinetic: {
+    id: "kinetic",
+    label: "Kinetic",
+    short: "KINETIC",
+    color: "#b9c3d3",
+    desc: "Plain lead. No status effect.",
+  },
+  incendiary: {
+    id: "incendiary",
+    label: "Incendiary",
+    short: "FIRE",
+    color: "#ff7a33",
+    desc: "Ignites targets for burning damage over time.",
+  },
+  shock: {
+    id: "shock",
+    label: "Voltaic",
+    short: "SHOCK",
+    color: "#9d8cff",
+    desc: "Arcs to nearby enemies and briefly stuns.",
+  },
+  cryo: {
+    id: "cryo",
+    label: "Cryo",
+    short: "CRYO",
+    color: "#7bdcf5",
+    desc: "Chills targets: slows them and makes them brittle (+15% damage taken).",
+  },
+  corrosive: {
+    id: "corrosive",
+    label: "Corrosive",
+    short: "ACID",
+    color: "#86e04a",
+    desc: "Stacks acid on targets for melting damage over time.",
+  },
+};
+
+export const ELEMENT_IDS: ElementId[] = ["kinetic", "incendiary", "shock", "cryo", "corrosive"];
+export const ELEMENTAL_IDS: ElementalId[] = ["incendiary", "shock", "cryo", "corrosive"];
+
+/** Chance a rolled weapon of each rarity comes out elemental. */
+export const ELEMENT_CHANCE: Record<RarityId, number> = {
+  common: 0.18,
+  uncommon: 0.28,
+  rare: 0.45,
+  epic: 0.65,
+  legendary: 0.9,
+};
+
+/** Element-flavoured name prefixes, picked instead of the rarity prefix. */
+export const ELEMENT_WORDS: Record<ElementalId, string[]> = {
+  incendiary: ["Cinder", "Blaze", "Ember", "Scorch"],
+  shock: ["Volt", "Arc", "Spark", "Thunder"],
+  cryo: ["Frost", "Rime", "Glacier", "Hail"],
+  corrosive: ["Acid", "Slag", "Venom", "Bile"],
+};
+
 export type ArchetypeId = "sidearm" | "repeater" | "scattergun" | "longrifle" | "thumper";
 
 export interface Archetype {
@@ -145,6 +215,7 @@ export interface Weapon {
   name: string;
   archetype: ArchetypeId;
   rarity: RarityId;
+  element: ElementId;
   level: number;
   damage: number;
   fireRate: number;
@@ -214,20 +285,31 @@ function weightedRarity(level: number, rng: () => number, minRarity?: RarityId):
 export function rollWeapon(
   level: number,
   rng: () => number = Math.random,
-  opts: { minRarity?: RarityId; archetype?: ArchetypeId } = {},
+  opts: { minRarity?: RarityId; archetype?: ArchetypeId; element?: ElementId | "random" } = {},
 ): Weapon {
   const rarity = weightedRarity(level, rng, opts.minRarity);
   const info = RARITY[rarity];
   const archetypeId = opts.archetype ?? pick(ARCHETYPE_IDS, rng);
   const base = ARCHETYPES[archetypeId];
 
+  let element: ElementId = "kinetic";
+  if (opts.element === "random") {
+    element = pick(ELEMENTAL_IDS, rng);
+  } else if (opts.element) {
+    element = opts.element;
+  } else if (rng() < ELEMENT_CHANCE[rarity]) {
+    element = pick(ELEMENTAL_IDS, rng);
+  }
+
   const levelScale = 1 + 0.13 * (level - 1);
   const variance = 0.94 + rng() * 0.14;
+  const prefix = element === "kinetic" ? pick(PREFIXES[rarity], rng) : pick(ELEMENT_WORDS[element], rng);
   const w: Weapon = {
     id: `w${++weaponSeq}`,
-    name: `${pick(PREFIXES[rarity], rng)} ${pick(BASE_NAMES[archetypeId], rng)}`,
+    name: `${prefix} ${pick(BASE_NAMES[archetypeId], rng)}`,
     archetype: archetypeId,
     rarity,
+    element,
     level,
     damage: Math.round(base.damage * info.mult * levelScale * variance * 10) / 10,
     fireRate: base.fireRate,
@@ -295,6 +377,7 @@ export function starterWeapon(): Weapon {
     name: "Scrap Rook",
     archetype: "sidearm",
     rarity: "common",
+    element: "kinetic",
     level: 1,
     damage: 16,
     fireRate: 3.8,
@@ -318,9 +401,10 @@ export function backupWeapon(): Weapon {
   const base = ARCHETYPES.repeater;
   const w: Weapon = {
     id: `backup-${++weaponSeq}`,
-    name: "Patchwork Chatterbox",
+    name: "Volt Chatterbox",
     archetype: "repeater",
     rarity: "common",
+    element: "shock",
     level: 1,
     damage: 7,
     fireRate: 8.2,
