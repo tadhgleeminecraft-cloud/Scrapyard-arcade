@@ -1039,7 +1039,7 @@ export class GameRenderer {
     // Collapse to the ground when the hero goes down.
     const fallTarget = p.alive ? 0 : 1;
     this.deathFall += (fallTarget - this.deathFall) * (1 - Math.exp(-4 * dt));
-    const eyeY = EYE_HEIGHT + bob - this.recoil * 0.012 - this.deathFall * 1.15;
+    const eyeY = EYE_HEIGHT + p.y + bob - this.recoil * 0.012 - this.deathFall * 1.15;
 
     this.shake = Math.max(0, this.shake - dt * 2.6);
     const sh = this.shake * this.shake;

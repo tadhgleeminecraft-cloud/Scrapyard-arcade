@@ -15,6 +15,10 @@ import {
 
 export const ARENA_RADIUS = 38;
 export const PLAYER_RADIUS = 0.55;
+export const JUMP_SPEED = 9.2;
+export const JUMP_GRAVITY = 27;
+/** While the hero's feet are above this height they sail over shots and swipes. */
+export const AIRBORNE_CLEARANCE = 0.85;
 export const STEP = 1 / 60;
 export const BOSS_EVERY = 5;
 export const BOSS_NAME = "FOREMAN";
@@ -196,8 +200,10 @@ export interface PlayerState {
   classId: ClassId;
   x: number;
   z: number;
+  y: number;
   vx: number;
   vz: number;
+  vy: number;
   knockX: number;
   knockZ: number;
   angle: number;
@@ -273,7 +279,8 @@ export type GameEvent =
   | { type: "bossEnrage"; x: number; z: number }
   | { type: "cacheSpawn"; x: number; z: number }
   | { type: "cache"; x: number; z: number; bonus: number }
-  | { type: "impact"; x: number; z: number };
+  | { type: "impact"; x: number; z: number }
+  | { type: "jump" };
 
 export interface HudWeapon {
   name: string;
@@ -403,8 +410,10 @@ export class Game {
       classId: this.classId,
       x: 0,
       z: 2,
+      y: 0,
       vx: 0,
       vz: 0,
+      vy: 0,
       knockX: 0,
       knockZ: 0,
       angle: Math.PI,
@@ -556,7 +565,24 @@ export class Game {
     p.x = safe.x;
     p.z = safe.z;
 
+    // Jump arc. y is the hero's height above the arena floor.
+    if (p.y > 0 || p.vy > 0) {
+      p.vy -= JUMP_GRAVITY * dt;
+      p.y += p.vy * dt;
+      if (p.y <= 0) {
+        p.y = 0;
+        p.vy = 0;
+      }
+    }
+
     if (this.input.firing) this.tryFire();
+  }
+
+  jump(): void {
+    const p = this.player;
+    if (!p.alive || p.y > 0.001) return;
+    p.vy = JUMP_SPEED;
+    this.events.push({ type: "jump" });
   }
 
   private startReload(): void {
@@ -1047,7 +1073,7 @@ export class Game {
               tvx = nx * speed;
               tvz = nz * speed;
             } else if (e.attackTimer <= 0) {
-              this.hurtPlayer(e.damage, e.x, e.z, 7);
+              if (p.y < AIRBORNE_CLEARANCE) this.hurtPlayer(e.damage, e.x, e.z, 7);
               e.attackTimer = 0.85;
               e.lunge = 0.2;
             }
@@ -1228,7 +1254,11 @@ export class Game {
         this.events.push({ type: "impact", x: s.x, z: s.z });
         continue;
       }
-      if (p.alive && Math.hypot(s.x - p.x, s.z - p.z) < s.radius + PLAYER_RADIUS) {
+      if (
+        p.alive &&
+        p.y < AIRBORNE_CLEARANCE &&
+        Math.hypot(s.x - p.x, s.z - p.z) < s.radius + PLAYER_RADIUS
+      ) {
         this.hurtPlayer(s.damage, s.x, s.z, 4);
         s.dead = true;
       }

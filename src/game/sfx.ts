@@ -293,6 +293,12 @@ export class SfxEngine {
           this.tone("triangle", 150, 90, 0.07, 0.06);
         }
         break;
+      case "jump":
+        if (this.gate("jump", 0.08)) {
+          this.tone("sine", 240, 480, 0.14, 0.11);
+          this.burst(0.12, 0.07, "highpass", 1400, 2600, 1.4);
+        }
+        break;
       default:
         break;
     }

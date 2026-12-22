@@ -298,6 +298,10 @@ const GameScreen = ({ classId }: GameScreenProps) => {
     gameRef.current?.useAbility();
   }, []);
   const handleReload = useCallback(() => gameRef.current?.reload(), []);
+  const handleJump = useCallback(() => {
+    sfxRef.current?.unlock();
+    gameRef.current?.jump();
+  }, []);
   const handleSwap = useCallback(() => gameRef.current?.swapWeapon(), []);
   const handleSelectSlot = useCallback((slot: number) => gameRef.current?.selectSlot(slot), []);
   const handleInteract = useCallback(() => gameRef.current?.interact(), []);
@@ -343,7 +347,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
 
       if (code === "Space") {
         event.preventDefault();
-        handleAbility();
+        handleJump();
       } else if (code === "KeyR") {
         handleReload();
       } else if (code === "KeyQ" || code === "Tab") {
@@ -372,7 +376,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [handleAbility, handleInteract, handleReload, handleSelectSlot, handleSwap, toggleMute, togglePause]);
+  }, [handleInteract, handleJump, handleReload, handleSelectSlot, handleSwap, toggleMute, togglePause]);
 
   // Release mouse fire anywhere, and auto-pause when the tab is hidden.
   useEffect(() => {
@@ -464,6 +468,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
           muted={muted}
           flash={flash}
           onAbility={handleAbility}
+          onJump={handleJump}
           onReload={handleReload}
           onSwap={handleSwap}
           onSelectSlot={handleSelectSlot}
@@ -511,7 +516,7 @@ const GameScreen = ({ classId }: GameScreenProps) => {
               <>
                 Left thumb <span className="text-ink">move</span> · aim + fire are{" "}
                 <span className="text-ink">automatic</span> and turn your view onto the nearest target ·
-                buttons for ability, reload, swap · walk over health and shield pickups ·{" "}
+                buttons for jump, ability, reload, swap · walk over health and shield pickups ·{" "}
                 <span className="text-ink">cover blocks shots</span> · radar pings{" "}
                 <span className="text-ink">amber caches</span> before they time out
               </>
@@ -519,8 +524,8 @@ const GameScreen = ({ classId }: GameScreenProps) => {
               <>
                 <span className="text-ink">WASD</span> move · <span className="text-ink">mouse</span> aim,
                 hold to fire · push the cursor toward the <span className="text-ink">edges</span> to turn
-                your view · <span className="text-ink">right-click</span> /{" "}
-                <span className="text-ink">Space</span> ability ·{" "}
+                your view · <span className="text-ink">right-click</span> ability ·{" "}
+                <span className="text-ink">Space</span> jump ·{" "}
                 <span className="text-ink">R</span> reload · <span className="text-ink">Q</span> swap ·{" "}
                 <span className="text-ink">E</span> grab loot · <span className="text-ink">cover blocks shots</span>{" "}
                 · radar pings <span className="text-ink">amber caches</span> before they time out

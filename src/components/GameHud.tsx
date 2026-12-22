@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  ArrowUp,
   ChevronLeft,
   Crosshair,
   Crown,
@@ -30,6 +31,7 @@ export interface GameHudProps {
   muted: boolean;
   flash: { key: number; shield: boolean } | null;
   onAbility: () => void;
+  onJump: () => void;
   onReload: () => void;
   onSwap: () => void;
   onSelectSlot: (slot: number) => void;
@@ -63,6 +65,7 @@ const GameHud = ({
   muted,
   flash,
   onAbility,
+  onJump,
   onReload,
   onSwap,
   onSelectSlot,
@@ -332,6 +335,14 @@ const GameHud = ({
           <div className="flex items-end gap-2">
             <div className="flex flex-col gap-2">
               <RoundButton
+                label={isTouch ? "Jump" : "Jump [Space]"}
+                size={isTouch ? "md" : "sm"}
+                onClick={onJump}
+                hint={isTouch ? undefined : "Space"}
+              >
+                <ArrowUp className={isTouch ? "h-5 w-5" : "h-4 w-4"} strokeWidth={2.8} />
+              </RoundButton>
+              <RoundButton
                 label={isTouch ? "Reload" : "Reload [R]"}
                 size={isTouch ? "md" : "sm"}
                 onClick={onReload}
@@ -373,6 +384,8 @@ const GameHud = ({
           <span>Mouse Aim + Turn</span>
           <span className="text-ink/30">·</span>
           <span>Right-Click Power</span>
+          <span className="text-ink/30">·</span>
+          <span>Space Jump</span>
           <span className="text-ink/30">·</span>
           <span>E Swap Drop</span>
           <span className="text-ink/30">·</span>
