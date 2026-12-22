@@ -15,8 +15,8 @@ import {
 
 export const ARENA_RADIUS = 38;
 export const PLAYER_RADIUS = 0.55;
-export const JUMP_SPEED = 9.2;
-export const JUMP_GRAVITY = 27;
+export const JUMP_SPEED = 12;
+export const JUMP_GRAVITY = 26;
 /** While the hero's feet are above this height they sail over shots and swipes. */
 export const AIRBORNE_CLEARANCE = 0.85;
 export const STEP = 1 / 60;
