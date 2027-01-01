@@ -1,4 +1,4 @@
-name: Deploy Dyad Game to GitHub Pages
+name: Deploy Scrapyard Arcade to GitHub Pages
 
 on:
   push:
