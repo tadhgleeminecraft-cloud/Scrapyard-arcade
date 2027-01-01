@@ -18,9 +18,9 @@ jobs:
         with:
           node-version: 20
       - run: npm install --legacy-peer-deps
-      - run: npm run build -- --base=./
+      - run: npm run build -- --base=/Scrapyard-arcade/
+      - run: ls -la .output/public
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./.output/public
       - uses: actions/deploy-pages@v4
-
